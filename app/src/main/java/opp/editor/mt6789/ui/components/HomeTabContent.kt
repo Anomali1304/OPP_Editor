@@ -44,12 +44,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import opp.editor.mt6789.R
 import opp.editor.mt6789.data.DeviceSlotInfo
 import opp.editor.mt6789.model.MainTab
 import opp.editor.mt6789.model.OppDocument
@@ -73,109 +70,82 @@ fun HomeTabContent(
   ) {
     LazyColumn(
       modifier = Modifier.fillMaxSize().widthIn(max = 720.dp),
-      contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 108.dp),
+      contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
       item {
         Surface(
-          color = MaterialTheme.colorScheme.primaryContainer,
-          shape = RoundedCornerShape(22.dp),
+          color = MaterialTheme.colorScheme.surfaceContainerHigh,
+          shape = RoundedCornerShape(18.dp),
           modifier = Modifier.fillMaxWidth(),
         ) {
-          Column(
-            modifier = Modifier.fillMaxWidth().padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
           ) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-              Surface(
-                color = MaterialTheme.colorScheme.surface,
-                shape = CircleShape,
-                modifier = Modifier.size(52.dp),
-              ) {
-                Box(contentAlignment = Alignment.Center) {
-                  Icon(
-                    painter = painterResource(id = R.drawable.ic_launcher_foreground),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(46.dp),
-                  )
-                }
-              }
-              Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-              ) {
-                Text(
-                  text = stringResource(R.string.app_name),
-                  style = MaterialTheme.typography.headlineSmall,
-                  fontWeight = FontWeight.Bold,
-                  color = MaterialTheme.colorScheme.onPrimaryContainer,
-                )
-                Text(
-                  text = "MT6789 CPU & GPU frequency / voltage editor",
-                  style = MaterialTheme.typography.bodyMedium,
-                  color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
-                )
-              }
-            }
-
             Surface(
-              color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
-              shape = RoundedCornerShape(14.dp),
-              modifier = Modifier.fillMaxWidth(),
+              color =
+                if (deviceSlotInfo.isRootAvailable) {
+                  MaterialTheme.colorScheme.primaryContainer
+                } else {
+                  MaterialTheme.colorScheme.surfaceContainerHighest
+                },
+              shape = CircleShape,
+              modifier = Modifier.size(42.dp),
             ) {
-              Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-              ) {
+              Box(contentAlignment = Alignment.Center) {
                 Icon(
                   imageVector =
                     if (deviceSlotInfo.isRootAvailable) Icons.Rounded.VerifiedUser else Icons.Rounded.Security,
                   contentDescription = null,
                   tint =
                     if (deviceSlotInfo.isRootAvailable) {
-                      MaterialTheme.colorScheme.primary
+                      MaterialTheme.colorScheme.onPrimaryContainer
                     } else {
                       MaterialTheme.colorScheme.onSurfaceVariant
                     },
-                  modifier = Modifier.size(20.dp),
+                  modifier = Modifier.size(22.dp),
                 )
-                Column(modifier = Modifier.weight(1f)) {
-                  val rootText =
-                    when {
-                      isProbingDevice -> "Checking root..."
-                      !deviceSlotInfo.hasProbed -> "Root status pending"
-                      deviceSlotInfo.isRootAvailable -> "Root granted"
-                      else -> "Root unavailable"
-                    }
-                  Text(
-                    text = "$rootText · ${deviceSlotInfo.activeSlotDisplay}",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                  )
+              }
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+              val rootText =
+                when {
+                  isProbingDevice -> "Checking root..."
+                  !deviceSlotInfo.hasProbed -> "Root status pending"
+                  deviceSlotInfo.isRootAvailable -> "Root granted"
+                  else -> "Root unavailable"
                 }
-                FilledTonalIconButton(
-                  onClick = onProbeDevice,
-                  enabled = !isProbingDevice && !isDumpingMcupm,
-                  modifier = Modifier.size(40.dp).testTag("home_refresh_probe_button"),
-                ) {
-                  if (isProbingDevice) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                  } else {
-                    Icon(
-                      imageVector = Icons.Rounded.Refresh,
-                      contentDescription = "Refresh device status",
-                      modifier = Modifier.size(18.dp),
-                    )
-                  }
-                }
+              Text(
+                text = "MT6789 OPP Tuner",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+              Text(
+                text = "$rootText · ${deviceSlotInfo.activeSlotDisplay}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+            FilledTonalIconButton(
+              onClick = onProbeDevice,
+              enabled = !isProbingDevice && !isDumpingMcupm,
+              modifier = Modifier.size(42.dp).testTag("home_refresh_probe_button"),
+            ) {
+              if (isProbingDevice) {
+                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+              } else {
+                Icon(
+                  imageVector = Icons.Rounded.Refresh,
+                  contentDescription = "Refresh device status",
+                  modifier = Modifier.size(18.dp),
+                )
               }
             }
           }

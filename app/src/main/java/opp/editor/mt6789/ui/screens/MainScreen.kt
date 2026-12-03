@@ -6,10 +6,8 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -90,7 +88,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -135,7 +132,6 @@ fun MainScreen(
   onUndo: () -> Unit,
   onReset: () -> Unit,
   onExport: () -> Unit,
-  onOpenFlasherShortcut: () -> Unit,
   onProbeFlashDevice: () -> Unit,
   onRefreshBackups: () -> Unit,
   onRestoreBackup: (BackupFileInfo) -> Unit,
@@ -395,12 +391,12 @@ fun MainScreen(
                       Icon(Icons.Rounded.Restore, contentDescription = "Reset")
                     }
                     IconButton(
-                      onClick = onOpenFlasherShortcut,
-                      modifier = Modifier.testTag("editor_flash_button"),
+                      onClick = onExport,
+                      modifier = Modifier.testTag("editor_export_button"),
                     ) {
                       Icon(
-                        Icons.Rounded.FlashOn,
-                        contentDescription = "Flash partition",
+                        Icons.Rounded.Save,
+                        contentDescription = stringResource(R.string.action_export),
                         tint = MaterialTheme.colorScheme.primary,
                       )
                     }
@@ -436,7 +432,7 @@ fun MainScreen(
           snackbarHost = {
             SnackbarHost(
               hostState = snackbarHostState,
-              modifier = Modifier.padding(bottom = if (useNavigationRail) 12.dp else 92.dp),
+              modifier = Modifier.padding(bottom = if (useNavigationRail) 12.dp else 80.dp),
             )
           },
         ) { innerPadding ->
@@ -572,15 +568,12 @@ fun MainScreen(
         if (!useNavigationRail) {
           FloatingBottomBar(
             pagerState = mainPagerState,
-            uiState = uiState,
-            showExportAction = showExportFab,
             onSelectTab = navigateToTab,
-            onExport = onExport,
             modifier =
               Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
-                .padding(horizontal = 14.dp, vertical = 14.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
           )
         }
       }
@@ -591,10 +584,7 @@ fun MainScreen(
 @Composable
 private fun FloatingBottomBar(
   pagerState: PagerState,
-  uiState: OppEditorUiState,
-  showExportAction: Boolean,
   onSelectTab: (MainTab) -> Unit,
-  onExport: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val tabs = MainTab.entries
@@ -602,73 +592,48 @@ private fun FloatingBottomBar(
   val clampedFraction =
     (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, maxPageIndex)
 
-  Row(
-    modifier = modifier.widthIn(max = 460.dp).fillMaxWidth(),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.Center,
+  Surface(
+    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    shape = CircleShape,
+    tonalElevation = 3.dp,
+    shadowElevation = 6.dp,
+    border =
+      androidx.compose.foundation.BorderStroke(
+        width = 1.dp,
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+      ),
+    modifier = modifier.widthIn(max = 400.dp).fillMaxWidth(),
   ) {
-    Surface(
-      color = MaterialTheme.colorScheme.surfaceContainerHigh,
-      shape = CircleShape,
-      tonalElevation = 4.dp,
-      shadowElevation = 6.dp,
-      modifier = Modifier.weight(1f, fill = false).widthIn(max = 360.dp),
-    ) {
-      BoxWithConstraints(modifier = Modifier.padding(5.dp)) {
-        val slotWidth = (maxWidth / tabs.size).coerceAtLeast(56.dp)
-        val slotHeight = 52.dp
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth().padding(4.dp)) {
+      val slotWidth = maxWidth / tabs.size
+      val slotHeight = 48.dp
 
-        Surface(
-          color = MaterialTheme.colorScheme.secondaryContainer,
-          shape = CircleShape,
-          modifier =
-            Modifier
-              .offset {
-                val leftPx = slotWidth.toPx() * clampedFraction
-                IntOffset(x = leftPx.roundToInt(), y = 0)
-              }
-              .width(slotWidth)
-              .height(slotHeight),
-        ) {}
+      Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        shape = CircleShape,
+        modifier =
+          Modifier
+            .offset {
+              val leftPx = slotWidth.toPx() * clampedFraction
+              IntOffset(x = leftPx.roundToInt(), y = 0)
+            }
+            .width(slotWidth)
+            .height(slotHeight),
+      ) {}
 
-        Row(verticalAlignment = Alignment.CenterVertically) {
-          tabs.forEachIndexed { idx, tab ->
-            val activeWeight = (1f - abs(clampedFraction - idx.toFloat())).coerceIn(0f, 1f)
-            FloatingTabPill(
-              label = tabLabel(tab),
-              icon = tabIcon(tab, activeWeight > 0.5f),
-              activeWeight = activeWeight,
-              hasIndicator = tabHasBadge(tab, uiState),
-              testTag = "bottom_tab_${tab.name.lowercase()}",
-              onClick = { onSelectTab(tab) },
-              modifier = Modifier.width(slotWidth).height(slotHeight),
-            )
-          }
-        }
-      }
-    }
-
-    AnimatedVisibility(
-      visible = showExportAction,
-      enter =
-        fadeIn(tween(durationMillis = 150)) +
-          expandHorizontally(tween(durationMillis = 150)),
-      exit =
-        fadeOut(tween(durationMillis = 120)) +
-          shrinkHorizontally(tween(durationMillis = 120)),
-    ) {
-      Row {
-        Spacer(Modifier.width(10.dp))
-        FloatingActionButton(
-          onClick = onExport,
-          shape = CircleShape,
-          containerColor = MaterialTheme.colorScheme.primaryContainer,
-          contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-          modifier = Modifier.size(56.dp).testTag("editor_export_fab"),
-        ) {
-          Icon(
-            Icons.Rounded.Save,
-            contentDescription = stringResource(R.string.action_export),
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        tabs.forEachIndexed { idx, tab ->
+          val activeWeight = (1f - abs(clampedFraction - idx.toFloat())).coerceIn(0f, 1f)
+          FloatingTabPill(
+            label = tabLabel(tab),
+            icon = tabIcon(tab, activeWeight > 0.5f),
+            activeWeight = activeWeight,
+            testTag = "bottom_tab_${tab.name.lowercase()}",
+            onClick = { onSelectTab(tab) },
+            modifier = Modifier.width(slotWidth).height(slotHeight),
           )
         }
       }
@@ -681,7 +646,6 @@ private fun FloatingTabPill(
   label: String,
   icon: ImageVector,
   activeWeight: Float,
-  hasIndicator: Boolean,
   testTag: String,
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
@@ -701,31 +665,24 @@ private fun FloatingTabPill(
         .testTag(testTag),
     contentAlignment = Alignment.Center,
   ) {
-    Column(
-      horizontalAlignment = Alignment.CenterHorizontally,
-      verticalArrangement = Arrangement.Center,
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(5.dp),
+      modifier = Modifier.padding(horizontal = 6.dp),
     ) {
-      Box(contentAlignment = Alignment.TopEnd) {
-        Icon(
-          imageVector = icon,
-          contentDescription = null,
-          tint = contentColor,
-          modifier = Modifier.size(20.dp),
-        )
-        if (hasIndicator) {
-          Surface(
-            color = MaterialTheme.colorScheme.primary,
-            shape = CircleShape,
-            modifier = Modifier.size(6.dp).offset(x = 3.dp, y = (-1).dp),
-          ) {}
-        }
-      }
+      Icon(
+        imageVector = icon,
+        contentDescription = null,
+        tint = contentColor,
+        modifier = Modifier.size(18.dp),
+      )
       Text(
         text = label,
-        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+        style = MaterialTheme.typography.labelMedium,
         fontWeight = if (activeWeight > 0.5f) FontWeight.SemiBold else FontWeight.Medium,
         color = contentColor,
         maxLines = 1,
+        softWrap = false,
         overflow = TextOverflow.Ellipsis,
       )
     }
@@ -747,14 +704,6 @@ private fun tabIcon(tab: MainTab, selected: Boolean): ImageVector =
     MainTab.CPU -> if (selected) Icons.Rounded.Memory else Icons.Outlined.Memory
     MainTab.GPU -> if (selected) Icons.Rounded.DeveloperBoard else Icons.Outlined.DeveloperBoard
     MainTab.FLASHER -> if (selected) Icons.Rounded.FlashOn else Icons.Outlined.FlashOn
-  }
-
-private fun tabHasBadge(tab: MainTab, uiState: OppEditorUiState): Boolean =
-  when (tab) {
-    MainTab.HOME -> false
-    MainTab.CPU -> uiState.cpuDocument != null
-    MainTab.GPU -> uiState.gpuDocument != null
-    MainTab.FLASHER -> uiState.lastFlashResult?.success == true
   }
 
 @Composable

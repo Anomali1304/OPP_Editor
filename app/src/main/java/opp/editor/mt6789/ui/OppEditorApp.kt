@@ -84,7 +84,6 @@ fun OppEditorApp(
       onUndo = viewModel::undo,
       onReset = viewModel::requestResetToOriginal,
       onExport = viewModel::requestExport,
-      onOpenFlasherShortcut = viewModel::openFlasherFromActiveEditor,
       onProbeFlashDevice = viewModel::probeFlashDevice,
       onRefreshBackups = viewModel::refreshBackups,
       onRestoreBackup = viewModel::selectBackupForRestore,

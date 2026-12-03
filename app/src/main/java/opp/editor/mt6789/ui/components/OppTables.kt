@@ -161,7 +161,7 @@ fun CpuOppTabContent(
         val tabListState = rememberLazyListState()
         LazyColumn(
           state = tabListState,
-          contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 108.dp),
+          contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
           verticalArrangement = Arrangement.spacedBy(8.dp),
           modifier = Modifier.fillMaxSize(),
         ) {
@@ -251,7 +251,7 @@ fun GpuOppTabContent(
   Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
     LazyColumn(
       state = listState,
-      contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 108.dp),
+      contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
       verticalArrangement = Arrangement.spacedBy(8.dp),
       modifier = Modifier.widthIn(max = 720.dp).fillMaxSize(),
     ) {
