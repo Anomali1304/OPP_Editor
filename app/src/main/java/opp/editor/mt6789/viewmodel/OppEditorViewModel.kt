@@ -260,9 +260,18 @@ class OppEditorViewModel : ViewModel() {
     val freqDelta = freqMhz - oldEntry.freqMhz
     val voltDelta = volt - oldEntry.volt
 
-    val validation = OppValidator.validateCpuEdit(table, index, freqMhz, volt, posdiv)
-    if (!validation.isValid) {
-      return validation.errorMessage ?: "Invalid OPP entry."
+    if (!sync) {
+      val validation = OppValidator.validateCpuEdit(table, index, freqMhz, volt, posdiv)
+      if (!validation.isValid) {
+        return validation.errorMessage ?: "Invalid OPP entry."
+      }
+    } else {
+      if (freqMhz !in 100..McupmCodec.MAX_FREQ_MHZ) {
+        return "Frequency must be between 100 and ${McupmCodec.MAX_FREQ_MHZ} MHz."
+      }
+      if (volt !in 45_000..McupmCodec.MAX_VOLT_10UV) {
+        return "Voltage must be between 450 mV and ${Formatters.formatMv(McupmCodec.MAX_VOLT_10UV)}."
+      }
     }
 
     pushCpuUndo(doc)
@@ -286,7 +295,22 @@ class OppEditorViewModel : ViewModel() {
                 entry
               }
             }
-          tbl.copy(entries = updatedEntries)
+          val mutableEntries = updatedEntries.toMutableList()
+          if (sync) {
+            for (i in 1 until mutableEntries.size) {
+              if (mutableEntries[i].freqMhz > mutableEntries[i - 1].freqMhz) {
+                mutableEntries[i] = mutableEntries[i].copy(freqMhz = mutableEntries[i - 1].freqMhz)
+              }
+            }
+            if (mutableEntries.size >= 2) {
+              mutableEntries[mutableEntries.lastIndex] = mutableEntries[mutableEntries.lastIndex].copy(
+                freqMhz = mutableEntries[mutableEntries.lastIndex - 1].freqMhz,
+                volt = mutableEntries[mutableEntries.lastIndex - 1].volt,
+                posdiv = mutableEntries[mutableEntries.lastIndex - 1].posdiv,
+              )
+            }
+          }
+          tbl.copy(entries = mutableEntries)
         }
       }
 
@@ -377,19 +401,31 @@ class OppEditorViewModel : ViewModel() {
     val voltDelta = volt - target.volt
     val vsramDelta = vsram - target.vsram
 
-    val validation =
-      OppValidator.validateGpuEdit(
-        entries = doc.entries,
-        index = index,
-        freqKhz = freqKhz,
-        volt = volt,
-        vsram = vsram,
-        posdiv = posdiv,
-        vaging = vaging,
-        power = target.origPower,
-      )
-    if (!validation.isValid) {
-      return validation.errorMessage ?: "Invalid GPU OPP entry."
+    if (!sync) {
+      val validation =
+        OppValidator.validateGpuEdit(
+          entries = doc.entries,
+          index = index,
+          freqKhz = freqKhz,
+          volt = volt,
+          vsram = vsram,
+          posdiv = posdiv,
+          vaging = vaging,
+          power = target.origPower,
+        )
+      if (!validation.isValid) {
+        return validation.errorMessage ?: "Invalid GPU OPP entry."
+      }
+    } else {
+      if (freqKhz !in OppValidator.GPU_CUSTOM_MIN_FREQ_KHZ..OppValidator.GPU_CUSTOM_MAX_FREQ_KHZ) {
+        return "Frequency is outside range (${Formatters.formatKhzToMhz(OppValidator.GPU_CUSTOM_MIN_FREQ_KHZ)}–${Formatters.formatKhzToMhz(OppValidator.GPU_CUSTOM_MAX_FREQ_KHZ)})."
+      }
+      if (volt !in OppValidator.GPU_CUSTOM_MIN_VOLT_10UV..OppValidator.GPU_CUSTOM_MAX_VOLT_10UV) {
+        return "Voltage is outside range (${Formatters.formatMv(OppValidator.GPU_CUSTOM_MIN_VOLT_10UV)}–${Formatters.formatMv(OppValidator.GPU_CUSTOM_MAX_VOLT_10UV)})."
+      }
+      if (vsram !in OppValidator.GPU_CUSTOM_MIN_VOLT_10UV..OppValidator.GPU_CUSTOM_MAX_VOLT_10UV) {
+        return "VSRAM is outside range (${Formatters.formatMv(OppValidator.GPU_CUSTOM_MIN_VOLT_10UV)}–${Formatters.formatMv(OppValidator.GPU_CUSTOM_MAX_VOLT_10UV)})."
+      }
     }
 
     pushGpuUndo(doc)
@@ -422,9 +458,18 @@ class OppEditorViewModel : ViewModel() {
         }
       }
 
+    val mutableEntries = updatedEntries.toMutableList()
+    if (sync) {
+      for (i in 1 until mutableEntries.size) {
+        if (mutableEntries[i].freqKhz > mutableEntries[i - 1].freqKhz) {
+          mutableEntries[i] = mutableEntries[i].copy(freqKhz = mutableEntries[i - 1].freqKhz)
+        }
+      }
+    }
+
     _uiState.update {
       it.copy(
-        gpuDocument = doc.copy(entries = updatedEntries),
+        gpuDocument = doc.copy(entries = mutableEntries),
         gpuUndoStackSize = gpuUndoStack.size,
       )
     }

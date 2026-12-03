@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -220,12 +219,6 @@ fun CpuOppTabContent(
             )
           }
 
-          item(key = "cpu_bulk_offset_${currentTable.cluster.name}") {
-            QuickVoltageOffsetBar(
-              onOffsetMv = { deltaMv -> onApplyBulkCpuVoltOffset(currentTable.cluster, deltaMv) },
-            )
-          }
-
           items(
             items = visibleRows,
             key = { "${currentTable.cluster.name}_${it.index}" },
@@ -233,15 +226,17 @@ fun CpuOppTabContent(
             OppInlineLevelCard(
               index = entry.index,
               freqMhz = entry.freqMhz,
-              voltMv = entry.volt / 100L,
+              volt10uV = entry.volt,
               isModified = entry.isModified,
               testTag = "cpu_row_${entry.index}",
               onClick = { onEditingEntryChange(entry.index) },
-              onFreqChange = { newFreq ->
+              onFreqDelta = { deltaMhz ->
+                val newFreq = (entry.freqMhz + deltaMhz).coerceIn(1, McupmCodec.MAX_FREQ_MHZ)
                 onUpdateCpuEntry(currentTable.cluster, entry.index, newFreq, entry.volt, entry.posdiv, syncMode)
               },
-              onVoltChange = { newVolt ->
-                onUpdateCpuEntry(currentTable.cluster, entry.index, entry.freqMhz, (newVolt * 100).toInt(), entry.posdiv, syncMode)
+              onVoltDelta = { delta10uV ->
+                val newVolt = (entry.volt + delta10uV).coerceIn(45_000, McupmCodec.MAX_VOLT_10UV)
+                onUpdateCpuEntry(currentTable.cluster, entry.index, entry.freqMhz, newVolt, entry.posdiv, syncMode)
               },
             )
           }
@@ -339,12 +334,6 @@ fun GpuOppTabContent(
         )
       }
 
-      item(key = "gpu_bulk_offset") {
-        QuickVoltageOffsetBar(
-          onOffsetMv = onApplyBulkGpuVoltOffset,
-        )
-      }
-
       items(
         items = document.entries,
         key = { "gpu_${it.index}" },
@@ -354,21 +343,24 @@ fun GpuOppTabContent(
           warnings.isNotEmpty() && (entry.isModified || entry.vsram < entry.volt)
         OppInlineGpuLevelCard(
           index = entry.index,
-          freqMhz = (entry.freqKhz / 1000L).toInt(),
-          voltMv = entry.volt / 100L,
-          vsramMv = entry.vsram / 100L,
+          freqKhz = entry.freqKhz,
+          volt10uV = entry.volt,
+          vsram10uV = entry.vsram,
           isModified = entry.isModified,
           hasWarning = showWarning,
           testTag = "gpu_row_${entry.index}",
           onClick = { onEditingEntryChange(entry.index) },
-          onFreqChange = { newFreqMhz ->
-            onUpdateGpuEntry(entry.index, newFreqMhz * 1000L, entry.volt, entry.vsram, entry.posdiv, entry.vaging, syncMode)
+          onFreqDelta = { deltaKhz ->
+            val newFreqKhz = (entry.freqKhz + deltaKhz).coerceIn(1000L, 2000_000L)
+            onUpdateGpuEntry(entry.index, newFreqKhz, entry.volt, entry.vsram, entry.posdiv, entry.vaging, syncMode)
           },
-          onVoltChange = { newVoltMv ->
-            onUpdateGpuEntry(entry.index, entry.freqKhz, newVoltMv * 100L, entry.vsram, entry.posdiv, entry.vaging, syncMode)
+          onVoltDelta = { delta10uV ->
+            val newVolt = (entry.volt + delta10uV).coerceIn(OppValidator.GPU_CUSTOM_MIN_VOLT_10UV, OppValidator.GPU_CUSTOM_MAX_VOLT_10UV)
+            onUpdateGpuEntry(entry.index, entry.freqKhz, newVolt, entry.vsram, entry.posdiv, entry.vaging, syncMode)
           },
-          onVsramChange = { newVsramMv ->
-            onUpdateGpuEntry(entry.index, entry.freqKhz, entry.volt, newVsramMv * 100L, entry.posdiv, entry.vaging, syncMode)
+          onVsramDelta = { delta10uV ->
+            val newVsram = (entry.vsram + delta10uV).coerceIn(OppValidator.GPU_CUSTOM_MIN_VOLT_10UV, OppValidator.GPU_CUSTOM_MAX_VOLT_10UV)
+            onUpdateGpuEntry(entry.index, entry.freqKhz, entry.volt, newVsram, entry.posdiv, entry.vaging, syncMode)
           },
         )
       }
@@ -409,12 +401,12 @@ fun GpuOppTabContent(
 private fun OppInlineLevelCard(
   index: Int,
   freqMhz: Int,
-  voltMv: Long,
+  volt10uV: Int,
   isModified: Boolean,
   testTag: String,
   onClick: () -> Unit,
-  onFreqChange: (Int) -> Unit,
-  onVoltChange: (Long) -> Unit,
+  onFreqDelta: (Int) -> Unit,
+  onVoltDelta: (Int) -> Unit,
 ) {
   Surface(
     onClick = onClick,
@@ -453,7 +445,7 @@ private fun OppInlineLevelCard(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
       ) {
-        // Frequency Stepper
+        // Frequency Stepper (MediaTek 25 MHz step)
         Surface(
           color = MaterialTheme.colorScheme.surfaceContainer,
           shape = RoundedCornerShape(12.dp),
@@ -465,7 +457,7 @@ private fun OppInlineLevelCard(
             horizontalArrangement = Arrangement.SpaceBetween,
           ) {
             FilledTonalButton(
-              onClick = { onFreqChange(freqMhz - 25) },
+              onClick = { onFreqDelta(-25) },
               contentPadding = PaddingValues(0.dp),
               modifier = Modifier.size(32.dp),
             ) { Text("-", fontWeight = FontWeight.Bold) }
@@ -476,14 +468,14 @@ private fun OppInlineLevelCard(
             }
 
             FilledTonalButton(
-              onClick = { onFreqChange(freqMhz + 25) },
+              onClick = { onFreqDelta(25) },
               contentPadding = PaddingValues(0.dp),
               modifier = Modifier.size(32.dp),
             ) { Text("+", fontWeight = FontWeight.Bold) }
           }
         }
 
-        // Voltage Stepper
+        // Voltage Stepper (MediaTek PMIC 6.25 mV = 625 10uV step)
         Surface(
           color = MaterialTheme.colorScheme.surfaceContainer,
           shape = RoundedCornerShape(12.dp),
@@ -495,18 +487,18 @@ private fun OppInlineLevelCard(
             horizontalArrangement = Arrangement.SpaceBetween,
           ) {
             FilledTonalButton(
-              onClick = { onVoltChange(voltMv - 10) },
+              onClick = { onVoltDelta(-625) },
               contentPadding = PaddingValues(0.dp),
               modifier = Modifier.size(32.dp),
             ) { Text("-", fontWeight = FontWeight.Bold) }
 
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-              Text("$voltMv", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+              Text(Formatters.formatMvValue(volt10uV), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
               Text("mV", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
 
             FilledTonalButton(
-              onClick = { onVoltChange(voltMv + 10) },
+              onClick = { onVoltDelta(625) },
               contentPadding = PaddingValues(0.dp),
               modifier = Modifier.size(32.dp),
             ) { Text("+", fontWeight = FontWeight.Bold) }
@@ -520,16 +512,16 @@ private fun OppInlineLevelCard(
 @Composable
 private fun OppInlineGpuLevelCard(
   index: Int,
-  freqMhz: Int,
-  voltMv: Long,
-  vsramMv: Long,
+  freqKhz: Long,
+  volt10uV: Long,
+  vsram10uV: Long,
   isModified: Boolean,
   hasWarning: Boolean,
   testTag: String,
   onClick: () -> Unit,
-  onFreqChange: (Int) -> Unit,
-  onVoltChange: (Long) -> Unit,
-  onVsramChange: (Long) -> Unit,
+  onFreqDelta: (Long) -> Unit,
+  onVoltDelta: (Long) -> Unit,
+  onVsramDelta: (Long) -> Unit,
 ) {
   Surface(
     onClick = onClick,
@@ -573,7 +565,7 @@ private fun OppInlineGpuLevelCard(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        // Frequency
+        // Frequency (MediaTek 25 MHz = 25000 kHz step)
         Surface(
           color = MaterialTheme.colorScheme.surfaceContainer,
           shape = RoundedCornerShape(12.dp),
@@ -584,16 +576,16 @@ private fun OppInlineGpuLevelCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
           ) {
-            FilledTonalButton(onClick = { onFreqChange(freqMhz - 25) }, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(28.dp)) { Text("-", fontWeight = FontWeight.Bold) }
+            FilledTonalButton(onClick = { onFreqDelta(-25000L) }, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(28.dp)) { Text("-", fontWeight = FontWeight.Bold) }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-              Text("$freqMhz", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+              Text(Formatters.formatMhzValueFromKhz(freqKhz), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
               Text("MHz", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            FilledTonalButton(onClick = { onFreqChange(freqMhz + 25) }, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(28.dp)) { Text("+", fontWeight = FontWeight.Bold) }
+            FilledTonalButton(onClick = { onFreqDelta(25000L) }, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(28.dp)) { Text("+", fontWeight = FontWeight.Bold) }
           }
         }
 
-        // Voltage
+        // Voltage (MediaTek PMIC 6.25 mV = 625 10uV step)
         Surface(
           color = MaterialTheme.colorScheme.surfaceContainer,
           shape = RoundedCornerShape(12.dp),
@@ -604,16 +596,16 @@ private fun OppInlineGpuLevelCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
           ) {
-            FilledTonalButton(onClick = { onVoltChange(voltMv - 10) }, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(28.dp)) { Text("-", fontWeight = FontWeight.Bold) }
+            FilledTonalButton(onClick = { onVoltDelta(-625L) }, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(28.dp)) { Text("-", fontWeight = FontWeight.Bold) }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-              Text("$voltMv", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+              Text(Formatters.formatMvValue(volt10uV), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
               Text("Volt", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            FilledTonalButton(onClick = { onVoltChange(voltMv + 10) }, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(28.dp)) { Text("+", fontWeight = FontWeight.Bold) }
+            FilledTonalButton(onClick = { onVoltDelta(625L) }, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(28.dp)) { Text("+", fontWeight = FontWeight.Bold) }
           }
         }
 
-        // VSRAM
+        // VSRAM (MediaTek PMIC 6.25 mV = 625 10uV step)
         Surface(
           color = MaterialTheme.colorScheme.surfaceContainer,
           shape = RoundedCornerShape(12.dp),
@@ -624,46 +616,14 @@ private fun OppInlineGpuLevelCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
           ) {
-            FilledTonalButton(onClick = { onVsramChange(vsramMv - 10) }, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(28.dp)) { Text("-", fontWeight = FontWeight.Bold) }
+            FilledTonalButton(onClick = { onVsramDelta(-625L) }, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(28.dp)) { Text("-", fontWeight = FontWeight.Bold) }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-              Text("$vsramMv", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+              Text(Formatters.formatMvValue(vsram10uV), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
               Text("VSRAM", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            FilledTonalButton(onClick = { onVsramChange(vsramMv + 10) }, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(28.dp)) { Text("+", fontWeight = FontWeight.Bold) }
+            FilledTonalButton(onClick = { onVsramDelta(625L) }, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(28.dp)) { Text("+", fontWeight = FontWeight.Bold) }
           }
         }
-      }
-    }
-  }
-}
-
-@Composable
-private fun QuickVoltageOffsetBar(
-  onOffsetMv: (Int) -> Unit,
-) {
-  Row(
-    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(6.dp),
-  ) {
-    Text(
-      text = "All mV",
-      style = MaterialTheme.typography.labelMedium,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-      maxLines = 1,
-    )
-    listOf(-25, -10, 10, 25).forEach { deltaMv ->
-      val label = if (deltaMv > 0) "+$deltaMv" else "$deltaMv"
-      FilledTonalButton(
-        onClick = { onOffsetMv(deltaMv) },
-        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-        modifier =
-          Modifier
-            .weight(1f)
-            .heightIn(min = 48.dp)
-            .testTag("bulk_offset_${deltaMv}"),
-      ) {
-        Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
       }
     }
   }

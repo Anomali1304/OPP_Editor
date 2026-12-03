@@ -209,6 +209,49 @@ class OppEditorViewModelTest {
     assertTrue(vdlkmBoth.isFailure)
   }
 
+  @Test
+  fun `cpu sync mode allows negative freq and volt adjustments and preserves ordering`() {
+    val bytes = buildStockMcupm()
+    val parsed = (McupmParser.parse("mcupm.img", bytes) as ParseResult.Success).document
+      as OppDocument.CpuMcupmDocument
+
+    val vm = OppEditorViewModel()
+    vm.loadParsedDocument(parsed)
+
+    val docBefore = vm.uiState.value.cpuDocument!!
+    val littleBefore = docBefore.tables.first { it.cluster == CpuCluster.LITTLE_CPU }
+    val origRow0Freq = littleBefore.entries[0].freqMhz
+    val origRow0Volt = littleBefore.entries[0].volt
+    val origRow1Freq = littleBefore.entries[1].freqMhz
+    val origRow1Volt = littleBefore.entries[1].volt
+
+    // Step down by 25 MHz and 6.25 mV (625 in 10uV) with sync = true
+    val err = vm.updateCpuEntry(
+      cluster = CpuCluster.LITTLE_CPU,
+      index = 0,
+      freqMhz = origRow0Freq - 25,
+      volt = origRow0Volt - 625,
+      posdiv = 0,
+      sync = true,
+    )
+    assertNull(err)
+
+    val docAfter = vm.uiState.value.cpuDocument!!
+    val littleAfter = docAfter.tables.first { it.cluster == CpuCluster.LITTLE_CPU }
+    assertEquals(origRow0Freq - 25, littleAfter.entries[0].freqMhz)
+    assertEquals(origRow0Volt - 625, littleAfter.entries[0].volt)
+    assertEquals(origRow1Freq - 25, littleAfter.entries[1].freqMhz)
+    assertEquals(origRow1Volt - 625, littleAfter.entries[1].volt)
+
+    // Verify ordering
+    for (i in 1 until littleAfter.entries.size) {
+      assertTrue(littleAfter.entries[i].freqMhz <= littleAfter.entries[i - 1].freqMhz)
+    }
+    // Verify last row duplicate mirroring
+    assertEquals(littleAfter.entries[littleAfter.entries.size - 2].freqMhz, littleAfter.entries.last().freqMhz)
+    assertEquals(littleAfter.entries[littleAfter.entries.size - 2].volt, littleAfter.entries.last().volt)
+  }
+
   private fun buildStockMcupm(): ByteArray {
     val bytes = ByteArray(McupmCodec.EXPECTED_FILE_SIZE)
     val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)

@@ -92,6 +92,14 @@ fun CpuEditSheet(
   val liveValidation =
     if (parsedFreq == null || parsedVolt10uV == null) {
       "Enter valid Frequency (MHz) and Voltage (mV) values."
+    } else if (syncEnabled) {
+      if (parsedFreq !in 100..McupmCodec.MAX_FREQ_MHZ) {
+        "Frequency must be between 100 and ${McupmCodec.MAX_FREQ_MHZ} MHz."
+      } else if (parsedVolt10uV !in 45_000..McupmCodec.MAX_VOLT_10UV) {
+        "Voltage must be between 450 mV and ${Formatters.formatMv(McupmCodec.MAX_VOLT_10UV)}."
+      } else {
+        null
+      }
     } else {
       OppValidator.validateCpuEdit(table, entry.index, parsedFreq, parsedVolt10uV, resolvedPosdiv)
         .errorMessage
@@ -255,18 +263,18 @@ fun CpuEditSheet(
       )
 
       Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf(-25, -10, 10, 25).forEach { deltaMv ->
+        listOf(-1250L to "-12.5", -625L to "-6.25", 625L to "+6.25", 1250L to "+12.5").forEach { (delta10uV, label) ->
           FilledTonalButton(
             onClick = {
               val cur10uV = Formatters.parseMvTo10uV(voltMvText) ?: entry.volt.toLong()
-              val next10uV = (cur10uV + deltaMv * 100L).coerceIn(100L, McupmCodec.MAX_VOLT_10UV.toLong())
+              val next10uV = (cur10uV + delta10uV).coerceIn(100L, McupmCodec.MAX_VOLT_10UV.toLong())
               voltMvText = Formatters.formatMvValue(next10uV)
               submitError = null
             },
             modifier = Modifier.weight(1f),
           ) {
             Text(
-              text = if (deltaMv > 0) "+$deltaMv" else "$deltaMv",
+              text = label,
               style = MaterialTheme.typography.labelMedium,
             )
           }
@@ -378,6 +386,28 @@ fun GpuEditSheet(
         false,
         "Enter valid Frequency (MHz), Voltage (mV), and VSRAM (mV) values.",
       )
+    } else if (syncEnabled) {
+      if (parsedFreqKhz !in OppValidator.GPU_CUSTOM_MIN_FREQ_KHZ..OppValidator.GPU_CUSTOM_MAX_FREQ_KHZ) {
+        opp.editor.mt6789.binary.ValidationResult(
+          false,
+          "Frequency is outside range (${Formatters.formatKhzToMhz(OppValidator.GPU_CUSTOM_MIN_FREQ_KHZ)}–${Formatters.formatKhzToMhz(OppValidator.GPU_CUSTOM_MAX_FREQ_KHZ)}).",
+        )
+      } else if (parsedVolt10uV !in OppValidator.GPU_CUSTOM_MIN_VOLT_10UV..OppValidator.GPU_CUSTOM_MAX_VOLT_10UV) {
+        opp.editor.mt6789.binary.ValidationResult(
+          false,
+          "Voltage is outside range (${Formatters.formatMv(OppValidator.GPU_CUSTOM_MIN_VOLT_10UV)}–${Formatters.formatMv(OppValidator.GPU_CUSTOM_MAX_VOLT_10UV)}).",
+        )
+      } else if (parsedVsram10uV !in OppValidator.GPU_CUSTOM_MIN_VOLT_10UV..OppValidator.GPU_CUSTOM_MAX_VOLT_10UV) {
+        opp.editor.mt6789.binary.ValidationResult(
+          false,
+          "VSRAM is outside range (${Formatters.formatMv(OppValidator.GPU_CUSTOM_MIN_VOLT_10UV)}–${Formatters.formatMv(OppValidator.GPU_CUSTOM_MAX_VOLT_10UV)}).",
+        )
+      } else {
+        opp.editor.mt6789.binary.ValidationResult(
+          isValid = true,
+          warnings = OppValidator.collectGpuWarnings(parsedFreqKhz, parsedVolt10uV, parsedVsram10uV),
+        )
+      }
     } else {
       OppValidator.validateGpuEdit(
         entries = entries,
@@ -566,18 +596,18 @@ fun GpuEditSheet(
       )
 
       Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf(-25, -10, 10, 25).forEach { deltaMv ->
+        listOf(-1250L to "-12.5", -625L to "-6.25", 625L to "+6.25", 1250L to "+12.5").forEach { (delta10uV, label) ->
           FilledTonalButton(
             onClick = {
               val cur10uV = Formatters.parseMvTo10uV(voltMvText) ?: entry.volt
-              val next10uV = (cur10uV + deltaMv * 100L).coerceAtLeast(100L)
+              val next10uV = (cur10uV + delta10uV).coerceAtLeast(100L)
               voltMvText = Formatters.formatMvValue(next10uV)
               submitError = null
             },
             modifier = Modifier.weight(1f),
           ) {
             Text(
-              text = if (deltaMv > 0) "+$deltaMv" else "$deltaMv",
+              text = label,
               style = MaterialTheme.typography.labelMedium,
             )
           }
@@ -598,18 +628,18 @@ fun GpuEditSheet(
       )
 
       Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf(-25, -10, 10, 25).forEach { deltaMv ->
+        listOf(-1250L to "-12.5", -625L to "-6.25", 625L to "+6.25", 1250L to "+12.5").forEach { (delta10uV, label) ->
           FilledTonalButton(
             onClick = {
               val cur10uV = Formatters.parseMvTo10uV(vsramMvText) ?: entry.vsram
-              val next10uV = (cur10uV + deltaMv * 100L).coerceAtLeast(100L)
+              val next10uV = (cur10uV + delta10uV).coerceAtLeast(100L)
               vsramMvText = Formatters.formatMvValue(next10uV)
               submitError = null
             },
             modifier = Modifier.weight(1f),
           ) {
             Text(
-              text = if (deltaMv > 0) "+$deltaMv" else "$deltaMv",
+              text = label,
               style = MaterialTheme.typography.labelMedium,
             )
           }
