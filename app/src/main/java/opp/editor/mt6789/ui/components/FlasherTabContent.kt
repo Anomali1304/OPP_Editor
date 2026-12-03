@@ -1,6 +1,9 @@
 package opp.editor.mt6789.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -420,7 +423,11 @@ fun FlasherTabContent(
 
       // 5. Execution Log & Manual Reboot Button
       item {
-        AnimatedVisibility(visible = lastFlashResult != null) {
+        AnimatedVisibility(
+          visible = lastFlashResult != null,
+          enter = fadeIn(tween(durationMillis = 150)),
+          exit = fadeOut(tween(durationMillis = 120)),
+        ) {
           lastFlashResult?.let { result ->
             Card(
               colors =

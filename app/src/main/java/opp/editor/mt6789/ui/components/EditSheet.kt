@@ -1,13 +1,9 @@
 package opp.editor.mt6789.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.expandVertically
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -147,13 +143,6 @@ fun CpuEditSheet(
         Modifier
           .fillMaxWidth()
           .verticalScroll(rememberScrollState())
-          .animateContentSize(
-            animationSpec =
-              spring(
-                dampingRatio = Spring.DampingRatioLowBouncy,
-                stiffness = Spring.StiffnessMediumLow,
-              ),
-          )
           .padding(horizontal = 24.dp, vertical = 8.dp)
           .navigationBarsPadding(),
       verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -253,11 +242,8 @@ fun CpuEditSheet(
       val activeError = submitError ?: liveValidation
       AnimatedVisibility(
         visible = activeError != null,
-        enter =
-          expandVertically(
-            spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMediumLow),
-          ) + fadeIn(spring(stiffness = Spring.StiffnessMedium)),
-        exit = shrinkVertically(spring(stiffness = Spring.StiffnessMedium)) + fadeOut(spring()),
+        enter = fadeIn(tween(durationMillis = 150)),
+        exit = fadeOut(tween(durationMillis = 120)),
       ) {
         if (activeError != null) {
           Surface(
@@ -336,19 +322,22 @@ fun GpuEditSheet(
   var voltMvText by remember(entry.index) {
     mutableStateOf(Formatters.formatMvValue(entry.volt))
   }
+  var vsramMvText by remember(entry.index) {
+    mutableStateOf(Formatters.formatMvValue(entry.vsram))
+  }
   var submitError by remember(entry.index) { mutableStateOf<String?>(null) }
 
   val parsedFreqKhz = Formatters.parseMhzToKhz(freqMhzText)
   val parsedVolt10uV = Formatters.parseMvTo10uV(voltMvText)
-  val computedVsram10uV = parsedVolt10uV?.let { maxOf(it, 75_000L) }
+  val parsedVsram10uV = Formatters.parseMvTo10uV(vsramMvText)
   val resolvedPosdiv = entry.origPosdiv
   val resolvedVaging = entry.origVaging
 
   val liveValidationResult =
-    if (parsedFreqKhz == null || parsedVolt10uV == null || computedVsram10uV == null) {
+    if (parsedFreqKhz == null || parsedVolt10uV == null || parsedVsram10uV == null) {
       opp.editor.mt6789.binary.ValidationResult(
         false,
-        "Enter valid Frequency (MHz) and Voltage (mV) values.",
+        "Enter valid Frequency (MHz), Voltage (mV), and VSRAM (mV) values.",
       )
     } else {
       OppValidator.validateGpuEdit(
@@ -356,7 +345,7 @@ fun GpuEditSheet(
         index = entry.index,
         freqKhz = parsedFreqKhz,
         volt = parsedVolt10uV,
-        vsram = computedVsram10uV,
+        vsram = parsedVsram10uV,
         posdiv = resolvedPosdiv,
         vaging = resolvedVaging,
         power = entry.origPower,
@@ -376,13 +365,6 @@ fun GpuEditSheet(
         Modifier
           .fillMaxWidth()
           .verticalScroll(rememberScrollState())
-          .animateContentSize(
-            animationSpec =
-              spring(
-                dampingRatio = Spring.DampingRatioLowBouncy,
-                stiffness = Spring.StiffnessMediumLow,
-              ),
-          )
           .padding(horizontal = 24.dp, vertical = 8.dp)
           .navigationBarsPadding(),
       verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -400,7 +382,7 @@ fun GpuEditSheet(
           )
           Text(
             text =
-              "Original: ${Formatters.formatKhzToMhz(entry.origFreqKhz)} · ${Formatters.formatMv(entry.origVolt)}",
+              "Original: ${Formatters.formatKhzToMhz(entry.origFreqKhz)} · ${Formatters.formatMv(entry.origVolt)} · VSRAM ${Formatters.formatMv(entry.origVsram)}",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
@@ -484,13 +466,42 @@ fun GpuEditSheet(
         }
       }
 
+      OutlinedTextField(
+        value = vsramMvText,
+        onValueChange = {
+          vsramMvText = sanitizeDecimalInput(it)
+          submitError = null
+        },
+        label = { Text("VSRAM (mV)") },
+        suffix = { Text("mV") },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth().testTag("gpu_vsram_input"),
+      )
+
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf(-25, -10, 10, 25).forEach { deltaMv ->
+          FilledTonalButton(
+            onClick = {
+              val cur10uV = Formatters.parseMvTo10uV(vsramMvText) ?: entry.vsram
+              val next10uV = (cur10uV + deltaMv * 100L).coerceAtLeast(100L)
+              vsramMvText = Formatters.formatMvValue(next10uV)
+              submitError = null
+            },
+            modifier = Modifier.weight(1f),
+          ) {
+            Text(
+              text = if (deltaMv > 0) "+$deltaMv" else "$deltaMv",
+              style = MaterialTheme.typography.labelMedium,
+            )
+          }
+        }
+      }
+
       AnimatedVisibility(
         visible = activeError != null,
-        enter =
-          expandVertically(
-            spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMediumLow),
-          ) + fadeIn(spring(stiffness = Spring.StiffnessMedium)),
-        exit = shrinkVertically(spring(stiffness = Spring.StiffnessMedium)) + fadeOut(spring()),
+        enter = fadeIn(tween(durationMillis = 150)),
+        exit = fadeOut(tween(durationMillis = 120)),
       ) {
         if (activeError != null) {
           Surface(
@@ -521,11 +532,8 @@ fun GpuEditSheet(
 
       AnimatedVisibility(
         visible = liveWarnings.isNotEmpty(),
-        enter =
-          expandVertically(
-            spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMediumLow),
-          ) + fadeIn(spring(stiffness = Spring.StiffnessMedium)),
-        exit = shrinkVertically(spring(stiffness = Spring.StiffnessMedium)) + fadeOut(spring()),
+        enter = fadeIn(tween(durationMillis = 150)),
+        exit = fadeOut(tween(durationMillis = 120)),
       ) {
         if (liveWarnings.isNotEmpty()) {
           Surface(
@@ -577,14 +585,14 @@ fun GpuEditSheet(
             activeError == null &&
               parsedFreqKhz != null &&
               parsedVolt10uV != null &&
-              computedVsram10uV != null,
+              parsedVsram10uV != null,
           onClick = {
-            if (parsedFreqKhz != null && parsedVolt10uV != null && computedVsram10uV != null) {
+            if (parsedFreqKhz != null && parsedVolt10uV != null && parsedVsram10uV != null) {
               val err =
                 onSave(
                   parsedFreqKhz,
                   parsedVolt10uV,
-                  computedVsram10uV,
+                  parsedVsram10uV,
                   resolvedPosdiv,
                   resolvedVaging,
                 )

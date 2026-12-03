@@ -4,22 +4,14 @@ import androidx.activity.BackEventCompat
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -156,11 +148,7 @@ fun MainScreen(
     if (mainPagerState.currentPage != targetPage || mainPagerState.currentPageOffsetFraction != 0f) {
       mainPagerState.animateScrollToPage(
         page = targetPage,
-        animationSpec =
-          spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessLow,
-          ),
+        animationSpec = tween(durationMillis = 200),
       )
     }
   }
@@ -196,8 +184,7 @@ fun MainScreen(
         animate(
           initialValue = backProgress,
           targetValue = 0f,
-          animationSpec =
-            spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium),
+          animationSpec = tween(durationMillis = 150),
         ) { value, _ -> backProgress = value }
       }
       throw e
@@ -218,13 +205,9 @@ fun MainScreen(
           .fillMaxSize()
           .graphicsLayer {
             if (backProgress > 0f) {
-              val scale = 1f - (backProgress * 0.06f)
-              scaleX = scale
-              scaleY = scale
               val edgeSign = if (backSwipeEdge == BackEventCompat.EDGE_LEFT) 1f else -1f
-              translationX = edgeSign * backProgress * 22.dp.toPx()
-              shape = RoundedCornerShape((backProgress * 24f).dp)
-              clip = true
+              translationX = edgeSign * backProgress * 18.dp.toPx()
+              alpha = 1f - (backProgress * 0.12f)
             }
           }
           .nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -234,22 +217,7 @@ fun MainScreen(
             AnimatedContent(
               targetState = headerState,
               transitionSpec = {
-                (fadeIn(spring(stiffness = Spring.StiffnessMedium)) +
-                  slideInVertically(
-                    spring(
-                      dampingRatio = Spring.DampingRatioNoBouncy,
-                      stiffness = Spring.StiffnessMediumLow,
-                    ),
-                  ) { it / 3 })
-                  .togetherWith(
-                    fadeOut(spring(stiffness = Spring.StiffnessMedium)) +
-                      slideOutVertically(
-                        spring(
-                          dampingRatio = Spring.DampingRatioNoBouncy,
-                          stiffness = Spring.StiffnessMediumLow,
-                        ),
-                      ) { -it / 3 },
-                  )
+                fadeIn(tween(durationMillis = 150)) togetherWith fadeOut(tween(durationMillis = 120))
               },
               label = "topBarTitleTransition",
             ) { state ->
@@ -335,12 +303,8 @@ fun MainScreen(
           actions = {
             AnimatedVisibility(
               visible = activeDocument != null && uiState.selectedTab != MainTab.FLASHER,
-              enter =
-                fadeIn(spring(stiffness = Spring.StiffnessMedium)) +
-                  scaleIn(spring(stiffness = Spring.StiffnessMediumLow), initialScale = 0.85f),
-              exit =
-                fadeOut(spring(stiffness = Spring.StiffnessMedium)) +
-                  scaleOut(spring(stiffness = Spring.StiffnessMedium), targetScale = 0.85f),
+              enter = fadeIn(tween(durationMillis = 150)),
+              exit = fadeOut(tween(durationMillis = 120)),
             ) {
               Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(
@@ -400,8 +364,8 @@ fun MainScreen(
       Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
         AnimatedVisibility(
           visible = uiState.isLoading,
-          enter = fadeIn(spring(stiffness = Spring.StiffnessMedium)),
-          exit = fadeOut(spring(stiffness = Spring.StiffnessMedium)),
+          enter = fadeIn(tween(durationMillis = 150)),
+          exit = fadeOut(tween(durationMillis = 120)),
         ) {
           LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         }
@@ -412,22 +376,7 @@ fun MainScreen(
           beyondViewportPageCount = 1,
           modifier = Modifier.fillMaxSize(),
         ) { page ->
-          val pageOffset =
-            ((mainPagerState.currentPage - page) + mainPagerState.currentPageOffsetFraction)
-          val absOffset = abs(pageOffset).coerceIn(0f, 1f)
-          Box(
-            modifier =
-              Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                  val scale = 1f - (absOffset * 0.08f)
-                  scaleX = scale
-                  scaleY = scale
-                  alpha = 1f - (absOffset * 0.4f)
-                  rotationY = pageOffset * -12f
-                  cameraDistance = 12f * density
-                },
-          ) {
+          Box(modifier = Modifier.fillMaxSize()) {
             when (MainTab.entries[page]) {
               MainTab.CPU -> {
                 val cpuDoc = uiState.cpuDocument
@@ -439,7 +388,6 @@ fun MainScreen(
                     iconBg = MaterialTheme.colorScheme.secondaryContainer,
                     iconFg = MaterialTheme.colorScheme.onSecondaryContainer,
                     buttonTag = "pick_cpu_file_button",
-                    parallaxOffset = pageOffset,
                     onOpenClick = onPickCpuFile,
                   )
                 } else {
@@ -465,7 +413,6 @@ fun MainScreen(
                     iconBg = MaterialTheme.colorScheme.tertiaryContainer,
                     iconFg = MaterialTheme.colorScheme.onTertiaryContainer,
                     buttonTag = "pick_gpu_file_button",
-                    parallaxOffset = pageOffset,
                     onOpenClick = onPickGpuFile,
                   )
                 } else {
@@ -540,7 +487,6 @@ private fun EmptyTabState(
   iconBg: Color,
   iconFg: Color,
   buttonTag: String,
-  parallaxOffset: Float = 0f,
   onOpenClick: () -> Unit,
 ) {
   Box(
@@ -558,12 +504,7 @@ private fun EmptyTabState(
       Surface(
         color = iconBg,
         shape = CircleShape,
-        modifier =
-          Modifier
-            .size(72.dp)
-            .graphicsLayer {
-              translationX = -parallaxOffset * 36.dp.toPx()
-            },
+        modifier = Modifier.size(72.dp),
       ) {
         Box(contentAlignment = Alignment.Center) {
           Icon(
@@ -627,11 +568,7 @@ private fun FloatingBottomBar(
     scope.launch {
       pagerState.animateScrollToPage(
         page = targetPage,
-        animationSpec =
-          spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMediumLow,
-          ),
+        animationSpec = tween(durationMillis = 200),
       )
     }
   }
@@ -696,19 +633,11 @@ private fun FloatingBottomBar(
     AnimatedVisibility(
       visible = showExportAction,
       enter =
-        fadeIn(spring(stiffness = Spring.StiffnessMedium)) +
-          scaleIn(
-            spring(
-              dampingRatio = Spring.DampingRatioLowBouncy,
-              stiffness = Spring.StiffnessMediumLow,
-            ),
-            initialScale = 0.8f,
-          ) +
-          expandHorizontally(spring(stiffness = Spring.StiffnessMediumLow)),
+        fadeIn(tween(durationMillis = 150)) +
+          expandHorizontally(tween(durationMillis = 150)),
       exit =
-        fadeOut(spring(stiffness = Spring.StiffnessMedium)) +
-          scaleOut(spring(stiffness = Spring.StiffnessMedium), targetScale = 0.8f) +
-          shrinkHorizontally(spring(stiffness = Spring.StiffnessMediumLow)),
+        fadeOut(tween(durationMillis = 120)) +
+          shrinkHorizontally(tween(durationMillis = 120)),
     ) {
       FloatingActionButton(
         onClick = onExport,
@@ -739,32 +668,11 @@ private fun FloatingTabPill(
       activeWeight,
     )
 
-  val interactionSource = remember { MutableInteractionSource() }
-  val isPressed by interactionSource.collectIsPressedAsState()
-  val pressScale by
-    animateFloatAsState(
-      targetValue = if (isPressed) 0.94f else 1f,
-      animationSpec =
-        spring(
-          dampingRatio = Spring.DampingRatioMediumBouncy,
-          stiffness = Spring.StiffnessMedium,
-        ),
-      label = "pillScale",
-    )
-
   Box(
     modifier =
       modifier
-        .graphicsLayer {
-          scaleX = pressScale
-          scaleY = pressScale
-        }
         .clip(CircleShape)
-        .clickable(
-          interactionSource = interactionSource,
-          indication = null,
-          onClick = onClick,
-        )
+        .clickable(onClick = onClick)
         .testTag(testTag),
     contentAlignment = Alignment.Center,
   ) {

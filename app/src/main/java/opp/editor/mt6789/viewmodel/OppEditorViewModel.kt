@@ -32,7 +32,7 @@ data class ErrorBannerState(
 )
 
 data class OppEditorUiState(
-  val selectedTab: MainTab = MainTab.CPU,
+  val selectedTab: MainTab = MainTab.HOME,
   val cpuDocument: OppDocument.CpuMcupmDocument? = null,
   val gpuDocument: OppDocument.GpuFreqDocument? = null,
   val selectedCpuCluster: CpuCluster = CpuCluster.LITTLE_CPU,
@@ -63,6 +63,7 @@ data class OppEditorUiState(
   val document: OppDocument?
     get() =
       when (selectedTab) {
+        MainTab.HOME -> null
         MainTab.CPU -> cpuDocument
         MainTab.GPU -> gpuDocument
         MainTab.FLASHER -> null
@@ -71,6 +72,7 @@ data class OppEditorUiState(
   val undoStackSize: Int
     get() =
       when (selectedTab) {
+        MainTab.HOME -> 0
         MainTab.CPU -> cpuUndoStackSize
         MainTab.GPU -> gpuUndoStackSize
         MainTab.FLASHER -> 0
@@ -92,11 +94,15 @@ class OppEditorViewModel : ViewModel() {
 
   private val cpuUndoStack = ArrayDeque<OppDocument.CpuMcupmDocument>()
   private val gpuUndoStack = ArrayDeque<OppDocument.GpuFreqDocument>()
+  private var lastCpuEditTarget: Pair<CpuCluster, Int>? = null
+  private var lastGpuEditTarget: Int? = null
   private var pickedFlashBytes: ByteArray? = null
 
   fun selectTab(tab: MainTab) {
+    lastCpuEditTarget = null
+    lastGpuEditTarget = null
     _uiState.update { it.copy(selectedTab = tab) }
-    if (tab == MainTab.FLASHER && !_uiState.value.deviceSlotInfo.hasProbed) {
+    if ((tab == MainTab.FLASHER || tab == MainTab.HOME) && !_uiState.value.deviceSlotInfo.hasProbed) {
       probeFlashDevice()
     }
   }
@@ -152,6 +158,7 @@ class OppEditorViewModel : ViewModel() {
     when (document) {
       is OppDocument.CpuMcupmDocument -> {
         cpuUndoStack.clear()
+        lastCpuEditTarget = null
         _uiState.update {
           it.copy(
             isLoading = false,
@@ -170,6 +177,7 @@ class OppEditorViewModel : ViewModel() {
       }
       is OppDocument.GpuFreqDocument -> {
         gpuUndoStack.clear()
+        lastGpuEditTarget = null
         _uiState.update {
           it.copy(
             isLoading = false,
@@ -183,6 +191,7 @@ class OppEditorViewModel : ViewModel() {
   }
 
   fun selectCpuCluster(cluster: CpuCluster) {
+    lastCpuEditTarget = null
     _uiState.update { it.copy(selectedCpuCluster = cluster) }
   }
 
@@ -204,7 +213,11 @@ class OppEditorViewModel : ViewModel() {
       return validation.errorMessage ?: "Invalid OPP entry."
     }
 
-    pushCpuUndo(doc)
+    val targetKey = cluster to index
+    if (lastCpuEditTarget != targetKey) {
+      pushCpuUndo(doc)
+      lastCpuEditTarget = targetKey
+    }
 
     val updatedTables =
       doc.tables.map { tbl ->
@@ -249,6 +262,7 @@ class OppEditorViewModel : ViewModel() {
       }
       return
     }
+    lastCpuEditTarget = null
     updateCpuEntry(cluster, index, orig.freqMhz, orig.volt, orig.posdiv)
   }
 
@@ -277,7 +291,10 @@ class OppEditorViewModel : ViewModel() {
       return validation.errorMessage ?: "Invalid GPU OPP entry."
     }
 
-    pushGpuUndo(doc)
+    if (lastGpuEditTarget != index) {
+      pushGpuUndo(doc)
+      lastGpuEditTarget = index
+    }
 
     val updatedEntries =
       doc.entries.mapIndexed { idx, entry ->
@@ -307,6 +324,7 @@ class OppEditorViewModel : ViewModel() {
   fun revertGpuEntry(index: Int) {
     val doc = _uiState.value.gpuDocument ?: return
     val target = doc.entries.getOrNull(index) ?: return
+    lastGpuEditTarget = null
     val err =
       updateGpuEntry(
         index = index,
@@ -323,8 +341,10 @@ class OppEditorViewModel : ViewModel() {
 
   fun undo() {
     when (_uiState.value.selectedTab) {
+      MainTab.HOME -> Unit
       MainTab.CPU -> {
         val previous = cpuUndoStack.removeLastOrNull() ?: return
+        lastCpuEditTarget = null
         _uiState.update {
           it.copy(
             cpuDocument = previous,
@@ -335,6 +355,7 @@ class OppEditorViewModel : ViewModel() {
       }
       MainTab.GPU -> {
         val previous = gpuUndoStack.removeLastOrNull() ?: return
+        lastGpuEditTarget = null
         _uiState.update {
           it.copy(
             gpuDocument = previous,
@@ -358,6 +379,8 @@ class OppEditorViewModel : ViewModel() {
   }
 
   fun confirmResetToOriginal() {
+    lastCpuEditTarget = null
+    lastGpuEditTarget = null
     val current = _uiState.value.document ?: return
     when (current) {
       is OppDocument.CpuMcupmDocument -> {

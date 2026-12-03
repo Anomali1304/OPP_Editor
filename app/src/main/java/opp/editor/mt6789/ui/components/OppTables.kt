@@ -1,12 +1,8 @@
 package opp.editor.mt6789.ui.components
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,7 +39,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -81,11 +76,7 @@ fun CpuOppTabContent(
     if (clusterPagerState.targetPage != selectedIndex) {
       clusterPagerState.animateScrollToPage(
         page = selectedIndex,
-        animationSpec =
-          spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMediumLow,
-          ),
+        animationSpec = tween(durationMillis = 200),
       )
     }
   }
@@ -140,11 +131,7 @@ fun CpuOppTabContent(
               scope.launch {
                 clusterPagerState.animateScrollToPage(
                   page = idx,
-                  animationSpec =
-                    spring(
-                      dampingRatio = Spring.DampingRatioNoBouncy,
-                      stiffness = Spring.StiffnessMediumLow,
-                    ),
+                  animationSpec = tween(durationMillis = 200),
                 )
               }
             },
@@ -166,23 +153,12 @@ fun CpuOppTabContent(
         modifier = Modifier.fillMaxSize(),
       ) { page ->
         val currentTable = document.tables[page]
-        val pageOffset =
-          ((clusterPagerState.currentPage - page) + clusterPagerState.currentPageOffsetFraction)
-        val absOffset = abs(pageOffset).coerceIn(0f, 1f)
         val tabListState = rememberLazyListState()
         LazyColumn(
           state = tabListState,
           contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 112.dp),
           verticalArrangement = Arrangement.spacedBy(8.dp),
-          modifier =
-            Modifier
-              .fillMaxSize()
-              .graphicsLayer {
-                val scale = 1f - (absOffset * 0.035f)
-                scaleX = scale
-                scaleY = scale
-                alpha = 1f - (absOffset * 0.3f)
-              },
+          modifier = Modifier.fillMaxSize(),
         ) {
           item(key = "cpu_summary_${currentTable.cluster.name}") {
             OppListSummaryBar(
@@ -268,7 +244,7 @@ fun GpuOppTabContent(
           index = entry.index,
           freqLabel = Formatters.formatKhzToMhz(entry.freqKhz),
           voltLabel = Formatters.formatMv(entry.volt),
-          subtitle = null,
+          subtitle = "VSRAM ${Formatters.formatMv(entry.vsram)}",
           isModified = entry.isModified,
           hasWarning = hasWarning,
           testTag = "gpu_row_${entry.index}",
@@ -358,26 +334,12 @@ private fun OppLevelCard(
         } else {
           MaterialTheme.colorScheme.surfaceContainerLow
         },
-      animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+      animationSpec = tween(durationMillis = 150),
       label = "oppCardBg",
-    )
-
-  val interactionSource = remember { MutableInteractionSource() }
-  val isPressed by interactionSource.collectIsPressedAsState()
-  val rowScale by
-    animateFloatAsState(
-      targetValue = if (isPressed) 0.985f else 1f,
-      animationSpec =
-        spring(
-          dampingRatio = Spring.DampingRatioMediumBouncy,
-          stiffness = Spring.StiffnessMedium,
-        ),
-      label = "oppCardScale",
     )
 
   Surface(
     onClick = onClick,
-    interactionSource = interactionSource,
     color = containerColor,
     shape = RoundedCornerShape(16.dp),
     border =
@@ -390,10 +352,6 @@ private fun OppLevelCard(
       Modifier
         .fillMaxWidth()
         .heightIn(min = 60.dp)
-        .graphicsLayer {
-          scaleX = rowScale
-          scaleY = rowScale
-        }
         .testTag(testTag),
   ) {
     Row(
