@@ -4,14 +4,22 @@ import androidx.activity.BackEventCompat
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,7 +45,6 @@ import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.DeveloperBoard
 import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Save
@@ -60,6 +67,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -93,7 +101,6 @@ import opp.editor.mt6789.model.OppDocument
 import opp.editor.mt6789.ui.components.CpuOppTabContent
 import opp.editor.mt6789.ui.components.FlasherTabContent
 import opp.editor.mt6789.ui.components.GpuOppTabContent
-import opp.editor.mt6789.ui.components.HomeTabContent
 import opp.editor.mt6789.viewmodel.OppEditorUiState
 
 private sealed interface TopBarHeaderState {
@@ -113,6 +120,8 @@ fun MainScreen(
   onSelectCpuCluster: (CpuCluster) -> Unit,
   onUpdateCpuEntry: (CpuCluster, Int, Int, Int, Int) -> String?,
   onRevertCpuEntry: (CpuCluster, Int) -> Unit,
+  onGpuAutoVsramChange: (Boolean) -> Unit,
+  onGpuEnterVoltAsEffectiveChange: (Boolean) -> Unit,
   onUpdateGpuEntry: (Int, Long, Long, Long, Long, Long) -> String?,
   onRevertGpuEntry: (Int) -> Unit,
   onUndo: () -> Unit,
@@ -130,7 +139,12 @@ fun MainScreen(
 ) {
   val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
   val scope = rememberCoroutineScope()
+
+  var editingCpuEntryIndex by remember { mutableStateOf<Int?>(null) }
+  var editingGpuEntryIndex by remember { mutableStateOf<Int?>(null) }
+
   val activeDocument = uiState.document
+  val isEditingSheetOpen = editingCpuEntryIndex != null || editingGpuEntryIndex != null
 
   val mainPagerState = rememberPagerState(
     initialPage = uiState.selectedTab.ordinal,
@@ -142,7 +156,11 @@ fun MainScreen(
     if (mainPagerState.currentPage != targetPage || mainPagerState.currentPageOffsetFraction != 0f) {
       mainPagerState.animateScrollToPage(
         page = targetPage,
-        animationSpec = tween(durationMillis = 200),
+        animationSpec =
+          spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessLow,
+          ),
       )
     }
   }
@@ -153,6 +171,8 @@ fun MainScreen(
       .collect { page ->
         val settledTab = MainTab.entries.getOrNull(page) ?: return@collect
         if (settledTab != uiState.selectedTab) {
+          editingCpuEntryIndex = null
+          editingGpuEntryIndex = null
           onSelectTab(settledTab)
         }
       }
@@ -162,7 +182,7 @@ fun MainScreen(
   var backSwipeEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
 
   PredictiveBackHandler(
-    enabled = uiState.selectedTab != MainTab.HOME,
+    enabled = uiState.selectedTab != MainTab.CPU && !isEditingSheetOpen,
   ) { progressFlow ->
     try {
       progressFlow.collectLatest { event ->
@@ -170,13 +190,14 @@ fun MainScreen(
         backSwipeEdge = event.swipeEdge
       }
       backProgress = 0f
-      onSelectTab(MainTab.HOME)
+      onSelectTab(MainTab.CPU)
     } catch (e: CancellationException) {
       scope.launch {
         animate(
           initialValue = backProgress,
           targetValue = 0f,
-          animationSpec = tween(durationMillis = 150),
+          animationSpec =
+            spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium),
         ) { value, _ -> backProgress = value }
       }
       throw e
@@ -185,7 +206,6 @@ fun MainScreen(
 
   val headerState =
     when {
-      uiState.selectedTab == MainTab.HOME -> TopBarHeaderState.DefaultApp
       uiState.selectedTab == MainTab.FLASHER -> TopBarHeaderState.Flasher
       activeDocument != null -> TopBarHeaderState.LoadedDoc(activeDocument)
       else -> TopBarHeaderState.DefaultApp
@@ -198,9 +218,13 @@ fun MainScreen(
           .fillMaxSize()
           .graphicsLayer {
             if (backProgress > 0f) {
+              val scale = 1f - (backProgress * 0.06f)
+              scaleX = scale
+              scaleY = scale
               val edgeSign = if (backSwipeEdge == BackEventCompat.EDGE_LEFT) 1f else -1f
-              translationX = edgeSign * backProgress * 18.dp.toPx()
-              alpha = 1f - (backProgress * 0.12f)
+              translationX = edgeSign * backProgress * 22.dp.toPx()
+              shape = RoundedCornerShape((backProgress * 24f).dp)
+              clip = true
             }
           }
           .nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -210,7 +234,22 @@ fun MainScreen(
             AnimatedContent(
               targetState = headerState,
               transitionSpec = {
-                fadeIn(tween(durationMillis = 150)) togetherWith fadeOut(tween(durationMillis = 120))
+                (fadeIn(spring(stiffness = Spring.StiffnessMedium)) +
+                  slideInVertically(
+                    spring(
+                      dampingRatio = Spring.DampingRatioNoBouncy,
+                      stiffness = Spring.StiffnessMediumLow,
+                    ),
+                  ) { it / 3 })
+                  .togetherWith(
+                    fadeOut(spring(stiffness = Spring.StiffnessMedium)) +
+                      slideOutVertically(
+                        spring(
+                          dampingRatio = Spring.DampingRatioNoBouncy,
+                          stiffness = Spring.StiffnessMediumLow,
+                        ),
+                      ) { -it / 3 },
+                  )
               },
               label = "topBarTitleTransition",
             ) { state ->
@@ -223,14 +262,14 @@ fun MainScreen(
                     Surface(
                       color = MaterialTheme.colorScheme.primaryContainer,
                       shape = CircleShape,
-                      modifier = Modifier.size(42.dp),
+                      modifier = Modifier.size(44.dp),
                     ) {
                       Box(contentAlignment = Alignment.Center) {
                         Icon(
                           painter = painterResource(id = R.drawable.ic_launcher_foreground),
                           contentDescription = null,
                           tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                          modifier = Modifier.size(38.dp),
+                          modifier = Modifier.size(40.dp),
                         )
                       }
                     }
@@ -249,14 +288,14 @@ fun MainScreen(
                     Surface(
                       color = MaterialTheme.colorScheme.primaryContainer,
                       shape = CircleShape,
-                      modifier = Modifier.size(42.dp),
+                      modifier = Modifier.size(44.dp),
                     ) {
                       Box(contentAlignment = Alignment.Center) {
                         Icon(
                           imageVector = Icons.Rounded.FlashOn,
                           contentDescription = null,
                           tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                          modifier = Modifier.size(22.dp),
+                          modifier = Modifier.size(24.dp),
                         )
                       }
                     }
@@ -278,19 +317,8 @@ fun MainScreen(
                     )
                     val subtitle =
                       when (doc) {
-                        is OppDocument.CpuMcupmDocument -> {
-                          val visibleMod =
-                            doc.tables.sumOf { table ->
-                              val visible =
-                                if (table.entries.size > 1 && table.entries.last().isDup) {
-                                  table.entries.dropLast(1)
-                                } else {
-                                  table.entries
-                                }
-                              visible.count { it.isModified }
-                            }
-                          if (visibleMod > 0) "$visibleMod modified" else "Little · Big · Bus"
-                        }
+                        is OppDocument.CpuMcupmDocument ->
+                          if (doc.modifiedCount > 0) "${doc.modifiedCount} modified" else "Little · Big · Bus"
                         is OppDocument.GpuFreqDocument ->
                           if (doc.modifiedCount > 0) "${doc.modifiedCount} modified" else "${doc.entries.size} levels (MHz / mV)"
                       }
@@ -306,10 +334,13 @@ fun MainScreen(
           },
           actions = {
             AnimatedVisibility(
-              visible = activeDocument != null &&
-                (uiState.selectedTab == MainTab.CPU || uiState.selectedTab == MainTab.GPU),
-              enter = fadeIn(tween(durationMillis = 150)),
-              exit = fadeOut(tween(durationMillis = 120)),
+              visible = activeDocument != null && uiState.selectedTab != MainTab.FLASHER,
+              enter =
+                fadeIn(spring(stiffness = Spring.StiffnessMedium)) +
+                  scaleIn(spring(stiffness = Spring.StiffnessMediumLow), initialScale = 0.85f),
+              exit =
+                fadeOut(spring(stiffness = Spring.StiffnessMedium)) +
+                  scaleOut(spring(stiffness = Spring.StiffnessMedium), targetScale = 0.85f),
             ) {
               Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(
@@ -317,7 +348,7 @@ fun MainScreen(
                     when (uiState.selectedTab) {
                       MainTab.CPU -> onPickCpuFile()
                       MainTab.GPU -> onPickGpuFile()
-                      MainTab.HOME, MainTab.FLASHER -> Unit
+                      MainTab.FLASHER -> Unit
                     }
                   },
                   modifier = Modifier.testTag("editor_open_file_button"),
@@ -362,15 +393,15 @@ fun MainScreen(
       snackbarHost = {
         SnackbarHost(
           hostState = snackbarHostState,
-          modifier = Modifier.padding(bottom = 88.dp),
+          modifier = Modifier.padding(bottom = 84.dp),
         )
       },
     ) { innerPadding ->
       Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
         AnimatedVisibility(
           visible = uiState.isLoading,
-          enter = fadeIn(tween(durationMillis = 150)),
-          exit = fadeOut(tween(durationMillis = 120)),
+          enter = fadeIn(spring(stiffness = Spring.StiffnessMedium)),
+          exit = fadeOut(spring(stiffness = Spring.StiffnessMedium)),
         ) {
           LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         }
@@ -381,84 +412,99 @@ fun MainScreen(
           beyondViewportPageCount = 1,
           modifier = Modifier.fillMaxSize(),
         ) { page ->
-          when (MainTab.entries[page]) {
-            MainTab.HOME -> {
-              HomeTabContent(
-                cpuDocument = uiState.cpuDocument,
-                gpuDocument = uiState.gpuDocument,
-                deviceSlotInfo = uiState.deviceSlotInfo,
-                isProbingDevice = uiState.isProbingDevice,
-                onNavigateToTab = onSelectTab,
-                onPickCpuFile = onPickCpuFile,
-                onPickGpuFile = onPickGpuFile,
-              )
-            }
+          val pageOffset =
+            ((mainPagerState.currentPage - page) + mainPagerState.currentPageOffsetFraction)
+          val absOffset = abs(pageOffset).coerceIn(0f, 1f)
+          Box(
+            modifier =
+              Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                  val scale = 1f - (absOffset * 0.08f)
+                  scaleX = scale
+                  scaleY = scale
+                  alpha = 1f - (absOffset * 0.4f)
+                  rotationY = pageOffset * -12f
+                  cameraDistance = 12f * density
+                },
+          ) {
+            when (MainTab.entries[page]) {
+              MainTab.CPU -> {
+                val cpuDoc = uiState.cpuDocument
+                if (cpuDoc == null) {
+                  EmptyTabState(
+                    title = "CPU",
+                    subtitle = "Little CPU, Big CPU, and Bus tables",
+                    icon = Icons.Rounded.Memory,
+                    iconBg = MaterialTheme.colorScheme.secondaryContainer,
+                    iconFg = MaterialTheme.colorScheme.onSecondaryContainer,
+                    buttonTag = "pick_cpu_file_button",
+                    parallaxOffset = pageOffset,
+                    onOpenClick = onPickCpuFile,
+                  )
+                } else {
+                  CpuOppTabContent(
+                    document = cpuDoc,
+                    selectedCpuCluster = uiState.selectedCpuCluster,
+                    editingEntryIndex = editingCpuEntryIndex,
+                    onEditingEntryChange = { editingCpuEntryIndex = it },
+                    onSelectCpuCluster = onSelectCpuCluster,
+                    onUpdateCpuEntry = onUpdateCpuEntry,
+                    onRevertCpuEntry = onRevertCpuEntry,
+                  )
+                }
+              }
 
-            MainTab.CPU -> {
-              val cpuDoc = uiState.cpuDocument
-              if (cpuDoc == null) {
-                EmptyTabState(
-                  title = "CPU",
-                  subtitle = "Little CPU, Big CPU, and Bus tables",
-                  icon = Icons.Rounded.Memory,
-                  iconBg = MaterialTheme.colorScheme.secondaryContainer,
-                  iconFg = MaterialTheme.colorScheme.onSecondaryContainer,
-                  buttonTag = "pick_cpu_file_button",
-                  onOpenClick = onPickCpuFile,
-                )
-              } else {
-                CpuOppTabContent(
-                  document = cpuDoc,
-                  selectedCpuCluster = uiState.selectedCpuCluster,
-                  onSelectCpuCluster = onSelectCpuCluster,
-                  onUpdateCpuEntry = onUpdateCpuEntry,
-                  onRevertCpuEntry = onRevertCpuEntry,
+              MainTab.GPU -> {
+                val gpuDoc = uiState.gpuDocument
+                if (gpuDoc == null) {
+                  EmptyTabState(
+                    title = "GPU",
+                    subtitle = "Frequency & voltage table (MHz / mV)",
+                    icon = Icons.Rounded.DeveloperBoard,
+                    iconBg = MaterialTheme.colorScheme.tertiaryContainer,
+                    iconFg = MaterialTheme.colorScheme.onTertiaryContainer,
+                    buttonTag = "pick_gpu_file_button",
+                    parallaxOffset = pageOffset,
+                    onOpenClick = onPickGpuFile,
+                  )
+                } else {
+                  GpuOppTabContent(
+                    document = gpuDoc,
+                    autoVsram = uiState.gpuAutoVsram,
+                    enterVoltAsEffective = uiState.gpuEnterVoltAsEffective,
+                    onAutoVsramChange = onGpuAutoVsramChange,
+                    onEnterVoltAsEffectiveChange = onGpuEnterVoltAsEffectiveChange,
+                    editingEntryIndex = editingGpuEntryIndex,
+                    onEditingEntryChange = { editingGpuEntryIndex = it },
+                    onUpdateGpuEntry = onUpdateGpuEntry,
+                    onRevertGpuEntry = onRevertGpuEntry,
+                  )
+                }
+              }
+
+              MainTab.FLASHER -> {
+                FlasherTabContent(
+                  deviceInfo = uiState.deviceSlotInfo,
+                  isProbingDevice = uiState.isProbingDevice,
+                  selectedPartition = uiState.flashPartition,
+                  selectedSlotTarget = uiState.flashSlotTarget,
+                  selectedImageName = uiState.flashPickedImageName,
+                  selectedImageSizeBytes = uiState.flashPickedImageSizeBytes,
+                  useEditorCpuDocument = uiState.flashUseEditorCpuDoc,
+                  loadedCpuDoc = uiState.cpuDocument,
+                  isFlashing = uiState.isFlashing,
+                  lastFlashResult = uiState.lastFlashResult,
+                  onProbeDevice = onProbeFlashDevice,
+                  onSelectPartition = onSelectFlashPartition,
+                  onSelectSlotTarget = onSelectFlashSlotTarget,
+                  onPickImageFile = onPickFlashImage,
+                  onUseEditorCpuImage = onUseEditorCpuImageForFlash,
+                  onRequestFlashWithBackup = onRequestFlashWithBackup,
+                  onRequestFlashWithoutBackup = onRequestFlashWithoutBackup,
+                  onRequestManualReboot = onRequestManualReboot,
                 )
               }
-            }
-
-            MainTab.GPU -> {
-              val gpuDoc = uiState.gpuDocument
-              if (gpuDoc == null) {
-                EmptyTabState(
-                  title = "GPU",
-                  subtitle = "Frequency, voltage & VSRAM table (MHz / mV)",
-                  icon = Icons.Rounded.DeveloperBoard,
-                  iconBg = MaterialTheme.colorScheme.tertiaryContainer,
-                  iconFg = MaterialTheme.colorScheme.onTertiaryContainer,
-                  buttonTag = "pick_gpu_file_button",
-                  onOpenClick = onPickGpuFile,
-                )
-              } else {
-                GpuOppTabContent(
-                  document = gpuDoc,
-                  onUpdateGpuEntry = onUpdateGpuEntry,
-                  onRevertGpuEntry = onRevertGpuEntry,
-                )
-              }
-            }
-
-            MainTab.FLASHER -> {
-              FlasherTabContent(
-                deviceInfo = uiState.deviceSlotInfo,
-                isProbingDevice = uiState.isProbingDevice,
-                selectedPartition = uiState.flashPartition,
-                selectedSlotTarget = uiState.flashSlotTarget,
-                selectedImageName = uiState.flashPickedImageName,
-                selectedImageSizeBytes = uiState.flashPickedImageSizeBytes,
-                useEditorCpuDocument = uiState.flashUseEditorCpuDoc,
-                loadedCpuDoc = uiState.cpuDocument,
-                isFlashing = uiState.isFlashing,
-                lastFlashResult = uiState.lastFlashResult,
-                onProbeDevice = onProbeFlashDevice,
-                onSelectPartition = onSelectFlashPartition,
-                onSelectSlotTarget = onSelectFlashSlotTarget,
-                onPickImageFile = onPickFlashImage,
-                onUseEditorCpuImage = onUseEditorCpuImageForFlash,
-                onRequestFlashWithBackup = onRequestFlashWithBackup,
-                onRequestFlashWithoutBackup = onRequestFlashWithoutBackup,
-                onRequestManualReboot = onRequestManualReboot,
-              )
             }
           }
         }
@@ -470,10 +516,12 @@ fun MainScreen(
       hasCpuDoc = uiState.cpuDocument != null,
       hasGpuDoc = uiState.gpuDocument != null,
       hasFlashIndicator = uiState.lastFlashResult?.success == true,
-      showExportAction =
-        activeDocument != null &&
-          (uiState.selectedTab == MainTab.CPU || uiState.selectedTab == MainTab.GPU),
-      onSelectTab = onSelectTab,
+      showExportAction = activeDocument != null && uiState.selectedTab != MainTab.FLASHER,
+      onSelectTab = { tab ->
+        editingCpuEntryIndex = null
+        editingGpuEntryIndex = null
+        onSelectTab(tab)
+      },
       onExport = onExport,
       modifier =
         Modifier
@@ -492,6 +540,7 @@ private fun EmptyTabState(
   iconBg: Color,
   iconFg: Color,
   buttonTag: String,
+  parallaxOffset: Float = 0f,
   onOpenClick: () -> Unit,
 ) {
   Box(
@@ -509,7 +558,12 @@ private fun EmptyTabState(
       Surface(
         color = iconBg,
         shape = CircleShape,
-        modifier = Modifier.size(72.dp),
+        modifier =
+          Modifier
+            .size(72.dp)
+            .graphicsLayer {
+              translationX = -parallaxOffset * 36.dp.toPx()
+            },
       ) {
         Box(contentAlignment = Alignment.Center) {
           Icon(
@@ -557,24 +611,27 @@ private fun FloatingBottomBar(
   modifier: Modifier = Modifier,
 ) {
   val scope = rememberCoroutineScope()
-  val slotWidth = 64.dp
-  val slotHeight = 52.dp
+  val slotWidth = 90.dp
+  val slotHeight = 48.dp
   val maxPageIndex = (MainTab.entries.size - 1).toFloat()
 
   val clampedFraction =
     (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, maxPageIndex)
-  val homeWeight = (1f - abs(clampedFraction - 0f)).coerceIn(0f, 1f)
-  val cpuWeight = (1f - abs(clampedFraction - 1f)).coerceIn(0f, 1f)
-  val gpuWeight = (1f - abs(clampedFraction - 2f)).coerceIn(0f, 1f)
-  val flasherWeight = (1f - abs(clampedFraction - 3f)).coerceIn(0f, 1f)
+  val cpuWeight = (1f - abs(clampedFraction - 0f)).coerceIn(0f, 1f)
+  val gpuWeight = (1f - abs(clampedFraction - 1f)).coerceIn(0f, 1f)
+  val flasherWeight = (1f - abs(clampedFraction - 2f)).coerceIn(0f, 1f)
 
   val selectPage: (Int) -> Unit = { targetPage ->
-    val targetTab = MainTab.entries.getOrNull(targetPage) ?: MainTab.HOME
+    val targetTab = MainTab.entries.getOrNull(targetPage) ?: MainTab.CPU
     onSelectTab(targetTab)
     scope.launch {
       pagerState.animateScrollToPage(
         page = targetPage,
-        animationSpec = tween(durationMillis = 200),
+        animationSpec =
+          spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow,
+          ),
       )
     }
   }
@@ -582,18 +639,18 @@ private fun FloatingBottomBar(
   Row(
     modifier = modifier,
     verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(8.dp),
+    horizontalArrangement = Arrangement.spacedBy(10.dp),
   ) {
     Surface(
       color = MaterialTheme.colorScheme.surfaceContainerHigh,
-      shape = RoundedCornerShape(28.dp),
+      shape = CircleShape,
       tonalElevation = 4.dp,
       shadowElevation = 6.dp,
     ) {
       Box(modifier = Modifier.padding(6.dp)) {
         Surface(
           color = MaterialTheme.colorScheme.secondaryContainer,
-          shape = RoundedCornerShape(24.dp),
+          shape = CircleShape,
           modifier =
             Modifier
               .offset {
@@ -606,21 +663,12 @@ private fun FloatingBottomBar(
 
         Row(verticalAlignment = Alignment.CenterVertically) {
           FloatingTabPill(
-            label = "Home",
-            icon = Icons.Rounded.Home,
-            activeWeight = homeWeight,
-            hasIndicator = false,
-            testTag = "bottom_tab_home",
-            onClick = { selectPage(MainTab.HOME.ordinal) },
-            modifier = Modifier.width(slotWidth).height(slotHeight),
-          )
-          FloatingTabPill(
             label = "CPU",
             icon = Icons.Rounded.Memory,
             activeWeight = cpuWeight,
             hasIndicator = hasCpuDoc,
             testTag = "bottom_tab_cpu",
-            onClick = { selectPage(MainTab.CPU.ordinal) },
+            onClick = { selectPage(0) },
             modifier = Modifier.width(slotWidth).height(slotHeight),
           )
           FloatingTabPill(
@@ -629,7 +677,7 @@ private fun FloatingBottomBar(
             activeWeight = gpuWeight,
             hasIndicator = hasGpuDoc,
             testTag = "bottom_tab_gpu",
-            onClick = { selectPage(MainTab.GPU.ordinal) },
+            onClick = { selectPage(1) },
             modifier = Modifier.width(slotWidth).height(slotHeight),
           )
           FloatingTabPill(
@@ -638,7 +686,7 @@ private fun FloatingBottomBar(
             activeWeight = flasherWeight,
             hasIndicator = hasFlashIndicator,
             testTag = "bottom_tab_flasher",
-            onClick = { selectPage(MainTab.FLASHER.ordinal) },
+            onClick = { selectPage(2) },
             modifier = Modifier.width(slotWidth).height(slotHeight),
           )
         }
@@ -648,11 +696,19 @@ private fun FloatingBottomBar(
     AnimatedVisibility(
       visible = showExportAction,
       enter =
-        fadeIn(tween(durationMillis = 150)) +
-          expandHorizontally(tween(durationMillis = 150)),
+        fadeIn(spring(stiffness = Spring.StiffnessMedium)) +
+          scaleIn(
+            spring(
+              dampingRatio = Spring.DampingRatioLowBouncy,
+              stiffness = Spring.StiffnessMediumLow,
+            ),
+            initialScale = 0.8f,
+          ) +
+          expandHorizontally(spring(stiffness = Spring.StiffnessMediumLow)),
       exit =
-        fadeOut(tween(durationMillis = 120)) +
-          shrinkHorizontally(tween(durationMillis = 120)),
+        fadeOut(spring(stiffness = Spring.StiffnessMedium)) +
+          scaleOut(spring(stiffness = Spring.StiffnessMedium), targetScale = 0.8f) +
+          shrinkHorizontally(spring(stiffness = Spring.StiffnessMediumLow)),
     ) {
       FloatingActionButton(
         onClick = onExport,
@@ -683,46 +739,64 @@ private fun FloatingTabPill(
       activeWeight,
     )
 
+  val interactionSource = remember { MutableInteractionSource() }
+  val isPressed by interactionSource.collectIsPressedAsState()
+  val pressScale by
+    animateFloatAsState(
+      targetValue = if (isPressed) 0.94f else 1f,
+      animationSpec =
+        spring(
+          dampingRatio = Spring.DampingRatioMediumBouncy,
+          stiffness = Spring.StiffnessMedium,
+        ),
+      label = "pillScale",
+    )
+
   Box(
     modifier =
       modifier
-        .clip(RoundedCornerShape(24.dp))
-        .clickable(onClick = onClick)
+        .graphicsLayer {
+          scaleX = pressScale
+          scaleY = pressScale
+        }
+        .clip(CircleShape)
+        .clickable(
+          interactionSource = interactionSource,
+          indication = null,
+          onClick = onClick,
+        )
         .testTag(testTag),
     contentAlignment = Alignment.Center,
   ) {
-    Column(
-      horizontalAlignment = Alignment.CenterHorizontally,
-      verticalArrangement = Arrangement.Center,
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-      Box(contentAlignment = Alignment.TopEnd) {
-        Icon(
-          imageVector = icon,
-          contentDescription = null,
-          tint = contentColor,
-          modifier = Modifier.padding(horizontal = 4.dp).size(19.dp),
-        )
-        if (hasIndicator) {
-          Surface(
-            color =
-              if (activeWeight > 0.5f) {
-                MaterialTheme.colorScheme.primary
-              } else {
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
-              },
-            shape = CircleShape,
-            modifier = Modifier.size(6.dp),
-          ) {}
-        }
-      }
-      Spacer(Modifier.height(2.dp))
+      Icon(
+        imageVector = icon,
+        contentDescription = null,
+        tint = contentColor,
+        modifier = Modifier.size(18.dp),
+      )
       Text(
         text = label,
-        style = MaterialTheme.typography.labelSmall,
+        style = MaterialTheme.typography.labelLarge,
         fontWeight = if (activeWeight > 0.5f) FontWeight.SemiBold else FontWeight.Medium,
         color = contentColor,
         maxLines = 1,
       )
+      if (hasIndicator) {
+        Surface(
+          color =
+            if (activeWeight > 0.5f) {
+              MaterialTheme.colorScheme.primary
+            } else {
+              MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+            },
+          shape = CircleShape,
+          modifier = Modifier.size(5.dp),
+        ) {}
+      }
     }
   }
 }
