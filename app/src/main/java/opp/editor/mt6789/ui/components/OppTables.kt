@@ -1,6 +1,5 @@
 package opp.editor.mt6789.ui.components
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -14,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -29,14 +29,17 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRowDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,6 +77,7 @@ fun CpuOppTabContent(
     pageCount = { document.tables.size },
   )
   val scope = rememberCoroutineScope()
+  var syncMode by remember(selectedCpuCluster) { mutableStateOf(false) }
 
   LaunchedEffect(selectedIndex) {
     if (clusterPagerState.targetPage != selectedIndex) {
@@ -159,12 +163,56 @@ fun CpuOppTabContent(
         val currentTable = document.tables[page]
         val visibleRows = currentTable.visibleEntries
         val tabListState = rememberLazyListState()
+
+        val chartPoints = visibleRows.map { Pair(it.freqMhz.toFloat(), it.volt.toFloat() / 100f) }
+        val origPoints = visibleRows.map {
+          val orig = McupmCodec.decodeWord0(it.originalWord0)
+          Pair(orig.freqMhz.toFloat(), orig.volt.toFloat() / 100f)
+        }
+
         LazyColumn(
           state = tabListState,
           contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
           verticalArrangement = Arrangement.spacedBy(8.dp),
           modifier = Modifier.fillMaxSize(),
         ) {
+          item(key = "cpu_chart_${currentTable.cluster.name}") {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+              OppLineChart(
+                points = chartPoints,
+                originalPoints = origPoints,
+              )
+              Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Row(
+                  modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                  Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                      text = "Sync Mode",
+                      style = MaterialTheme.typography.titleSmall,
+                      fontWeight = FontWeight.Medium,
+                    )
+                    Text(
+                      text = if (syncMode) "Sync on: Shift other OPPs together" else "Sync off: Modify this level only",
+                      style = MaterialTheme.typography.bodySmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                  }
+                  Switch(
+                    checked = syncMode,
+                    onCheckedChange = { syncMode = it },
+                  )
+                }
+              }
+            }
+          }
+
           item(key = "cpu_summary_${currentTable.cluster.name}") {
             OppListSummaryBar(
               levelCount = visibleRows.size,
@@ -182,30 +230,19 @@ fun CpuOppTabContent(
             items = visibleRows,
             key = { "${currentTable.cluster.name}_${it.index}" },
           ) { entry ->
-            val orig = remember(entry.originalWord0) { McupmCodec.decodeWord0(entry.originalWord0) }
-            val subtitle =
-              if (entry.isModified) {
-                buildString {
-                  if (entry.freqMhz != orig.freqMhz) {
-                    append("Freq was ${orig.freqMhz} MHz")
-                  }
-                  if (entry.volt != orig.volt) {
-                    if (isNotEmpty()) append(" · ")
-                    append("Volt ${Formatters.formatSignedDeltaMv(entry.volt.toLong(), orig.volt.toLong())}")
-                  }
-                }.ifEmpty { null }
-              } else {
-                null
-              }
-            OppLevelCard(
+            OppInlineLevelCard(
               index = entry.index,
-              freqLabel = "${entry.freqMhz} MHz",
-              voltLabel = Formatters.formatMv(entry.volt),
-              subtitle = subtitle,
+              freqMhz = entry.freqMhz,
+              voltMv = entry.volt / 100L,
               isModified = entry.isModified,
-              hasWarning = false,
               testTag = "cpu_row_${entry.index}",
               onClick = { onEditingEntryChange(entry.index) },
+              onFreqChange = { newFreq ->
+                onUpdateCpuEntry(currentTable.cluster, entry.index, newFreq, entry.volt, entry.posdiv, syncMode)
+              },
+              onVoltChange = { newVolt ->
+                onUpdateCpuEntry(currentTable.cluster, entry.index, entry.freqMhz, (newVolt * 100).toInt(), entry.posdiv, syncMode)
+              },
             )
           }
         }
@@ -246,6 +283,10 @@ fun GpuOppTabContent(
   onRevertGpuEntry: (Int) -> Unit,
 ) {
   val listState = rememberLazyListState()
+  var syncMode by remember { mutableStateOf(false) }
+
+  val chartPoints = document.entries.map { Pair(it.freqKhz.toFloat() / 1000f, it.volt.toFloat() / 100f) }
+  val origPoints = document.entries.map { Pair(it.origFreqKhz.toFloat() / 1000f, it.origVolt.toFloat() / 100f) }
 
   Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
     LazyColumn(
@@ -254,6 +295,43 @@ fun GpuOppTabContent(
       verticalArrangement = Arrangement.spacedBy(8.dp),
       modifier = Modifier.widthIn(max = 720.dp).fillMaxSize(),
     ) {
+      item(key = "gpu_chart") {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          OppLineChart(
+            points = chartPoints,
+            originalPoints = origPoints,
+          )
+          Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Row(
+              modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+              Column(modifier = Modifier.weight(1f)) {
+                Text(
+                  text = "Sync Mode",
+                  style = MaterialTheme.typography.titleSmall,
+                  fontWeight = FontWeight.Medium,
+                )
+                Text(
+                  text = if (syncMode) "Sync on: Shift other OPPs together" else "Sync off: Modify this level only",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+              Switch(
+                checked = syncMode,
+                onCheckedChange = { syncMode = it },
+              )
+            }
+          }
+        }
+      }
+
       item(key = "gpu_summary") {
         OppListSummaryBar(
           levelCount = document.entries.size,
@@ -274,24 +352,24 @@ fun GpuOppTabContent(
         val warnings = remember(entry) { OppValidator.collectGpuEntryWarnings(entry) }
         val showWarning =
           warnings.isNotEmpty() && (entry.isModified || entry.vsram < entry.volt)
-        val subtitle = buildString {
-          append("VSRAM ${Formatters.formatMv(entry.vsram)}")
-          if (entry.isModified && entry.volt != entry.origVolt) {
-            append(" · ${Formatters.formatSignedDeltaMv(entry.volt, entry.origVolt)}")
-          }
-          if (showWarning) {
-            append(" · ${warnings.first()}")
-          }
-        }
-        OppLevelCard(
+        OppInlineGpuLevelCard(
           index = entry.index,
-          freqLabel = Formatters.formatKhzToMhz(entry.freqKhz),
-          voltLabel = Formatters.formatMv(entry.volt),
-          subtitle = subtitle,
+          freqMhz = (entry.freqKhz / 1000L).toInt(),
+          voltMv = entry.volt / 100L,
+          vsramMv = entry.vsram / 100L,
           isModified = entry.isModified,
           hasWarning = showWarning,
           testTag = "gpu_row_${entry.index}",
           onClick = { onEditingEntryChange(entry.index) },
+          onFreqChange = { newFreqMhz ->
+            onUpdateGpuEntry(entry.index, newFreqMhz * 1000L, entry.volt, entry.vsram, entry.posdiv, entry.vaging, syncMode)
+          },
+          onVoltChange = { newVoltMv ->
+            onUpdateGpuEntry(entry.index, entry.freqKhz, newVoltMv * 100L, entry.vsram, entry.posdiv, entry.vaging, syncMode)
+          },
+          onVsramChange = { newVsramMv ->
+            onUpdateGpuEntry(entry.index, entry.freqKhz, entry.volt, newVsramMv * 100L, entry.posdiv, entry.vaging, syncMode)
+          },
         )
       }
     }
@@ -324,6 +402,238 @@ fun GpuOppTabContent(
         onRevertGpuEntry(activeGpuEntry.index)
       },
     )
+  }
+}
+
+@Composable
+private fun OppInlineLevelCard(
+  index: Int,
+  freqMhz: Int,
+  voltMv: Long,
+  isModified: Boolean,
+  testTag: String,
+  onClick: () -> Unit,
+  onFreqChange: (Int) -> Unit,
+  onVoltChange: (Long) -> Unit,
+) {
+  Surface(
+    onClick = onClick,
+    color = if (isModified) MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.4f) else MaterialTheme.colorScheme.surfaceContainerLow,
+    shape = RoundedCornerShape(16.dp),
+    border = if (isModified) BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.5f)) else null,
+    modifier = Modifier.fillMaxWidth().testTag(testTag),
+  ) {
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(14.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Surface(
+          color = if (isModified) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.surfaceContainerHighest,
+          shape = RoundedCornerShape(8.dp),
+        ) {
+          Text(
+            text = "Level #${index.toString().padStart(2, '0')}",
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            color = if (isModified) MaterialTheme.colorScheme.onTertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+          )
+        }
+        if (isModified) {
+          Text("Edited", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary, fontWeight = FontWeight.SemiBold)
+        }
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        // Frequency Stepper
+        Surface(
+          color = MaterialTheme.colorScheme.surfaceContainer,
+          shape = RoundedCornerShape(12.dp),
+          modifier = Modifier.weight(1f),
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            FilledTonalButton(
+              onClick = { onFreqChange(freqMhz - 25) },
+              contentPadding = PaddingValues(0.dp),
+              modifier = Modifier.size(32.dp),
+            ) { Text("-", fontWeight = FontWeight.Bold) }
+
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+              Text("$freqMhz", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+              Text("MHz", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+
+            FilledTonalButton(
+              onClick = { onFreqChange(freqMhz + 25) },
+              contentPadding = PaddingValues(0.dp),
+              modifier = Modifier.size(32.dp),
+            ) { Text("+", fontWeight = FontWeight.Bold) }
+          }
+        }
+
+        // Voltage Stepper
+        Surface(
+          color = MaterialTheme.colorScheme.surfaceContainer,
+          shape = RoundedCornerShape(12.dp),
+          modifier = Modifier.weight(1f),
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            FilledTonalButton(
+              onClick = { onVoltChange(voltMv - 10) },
+              contentPadding = PaddingValues(0.dp),
+              modifier = Modifier.size(32.dp),
+            ) { Text("-", fontWeight = FontWeight.Bold) }
+
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+              Text("$voltMv", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+              Text("mV", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+
+            FilledTonalButton(
+              onClick = { onVoltChange(voltMv + 10) },
+              contentPadding = PaddingValues(0.dp),
+              modifier = Modifier.size(32.dp),
+            ) { Text("+", fontWeight = FontWeight.Bold) }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun OppInlineGpuLevelCard(
+  index: Int,
+  freqMhz: Int,
+  voltMv: Long,
+  vsramMv: Long,
+  isModified: Boolean,
+  hasWarning: Boolean,
+  testTag: String,
+  onClick: () -> Unit,
+  onFreqChange: (Int) -> Unit,
+  onVoltChange: (Long) -> Unit,
+  onVsramChange: (Long) -> Unit,
+) {
+  Surface(
+    onClick = onClick,
+    color = if (isModified) MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.4f) else MaterialTheme.colorScheme.surfaceContainerLow,
+    shape = RoundedCornerShape(16.dp),
+    border = if (isModified) BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.5f)) else null,
+    modifier = Modifier.fillMaxWidth().testTag(testTag),
+  ) {
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(14.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+          Surface(
+            color = if (isModified) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.surfaceContainerHighest,
+            shape = RoundedCornerShape(8.dp),
+          ) {
+            Text(
+              text = "Level #${index.toString().padStart(2, '0')}",
+              style = MaterialTheme.typography.labelSmall,
+              fontWeight = FontWeight.Bold,
+              color = if (isModified) MaterialTheme.colorScheme.onTertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+          }
+          if (hasWarning) {
+            Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
+          }
+        }
+        if (isModified) {
+          Text("Edited", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary, fontWeight = FontWeight.SemiBold)
+        }
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        // Frequency
+        Surface(
+          color = MaterialTheme.colorScheme.surfaceContainer,
+          shape = RoundedCornerShape(12.dp),
+          modifier = Modifier.weight(1f),
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            FilledTonalButton(onClick = { onFreqChange(freqMhz - 25) }, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(28.dp)) { Text("-", fontWeight = FontWeight.Bold) }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+              Text("$freqMhz", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+              Text("MHz", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            FilledTonalButton(onClick = { onFreqChange(freqMhz + 25) }, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(28.dp)) { Text("+", fontWeight = FontWeight.Bold) }
+          }
+        }
+
+        // Voltage
+        Surface(
+          color = MaterialTheme.colorScheme.surfaceContainer,
+          shape = RoundedCornerShape(12.dp),
+          modifier = Modifier.weight(1f),
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            FilledTonalButton(onClick = { onVoltChange(voltMv - 10) }, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(28.dp)) { Text("-", fontWeight = FontWeight.Bold) }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+              Text("$voltMv", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+              Text("Volt", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            FilledTonalButton(onClick = { onVoltChange(voltMv + 10) }, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(28.dp)) { Text("+", fontWeight = FontWeight.Bold) }
+          }
+        }
+
+        // VSRAM
+        Surface(
+          color = MaterialTheme.colorScheme.surfaceContainer,
+          shape = RoundedCornerShape(12.dp),
+          modifier = Modifier.weight(1f),
+        ) {
+          Row(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            FilledTonalButton(onClick = { onVsramChange(vsramMv - 10) }, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(28.dp)) { Text("-", fontWeight = FontWeight.Bold) }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+              Text("$vsramMv", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+              Text("VSRAM", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            FilledTonalButton(onClick = { onVsramChange(vsramMv + 10) }, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(28.dp)) { Text("+", fontWeight = FontWeight.Bold) }
+          }
+        }
+      }
+    }
   }
 }
 
@@ -363,17 +673,14 @@ private fun QuickVoltageOffsetBar(
 private fun OppListSummaryBar(
   levelCount: Int,
   modifiedCount: Int,
-  extraNote: String? = null,
 ) {
   Row(
     modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
     horizontalArrangement = Arrangement.SpaceBetween,
     verticalAlignment = Alignment.CenterVertically,
   ) {
-    val leftText =
-      if (extraNote != null) "$levelCount levels · $extraNote" else "$levelCount levels"
     Text(
-      text = leftText,
+      text = "$levelCount levels",
       style = MaterialTheme.typography.labelLarge,
       color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -392,148 +699,9 @@ private fun OppListSummaryBar(
       }
     } else {
       Text(
-        text = "Tap a level to edit",
+        text = "Tap a level for details",
         style = MaterialTheme.typography.labelMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-      )
-    }
-  }
-}
-
-@Composable
-private fun OppLevelCard(
-  index: Int,
-  freqLabel: String,
-  voltLabel: String,
-  subtitle: String?,
-  isModified: Boolean,
-  hasWarning: Boolean,
-  testTag: String,
-  onClick: () -> Unit,
-) {
-  val containerColor by
-    animateColorAsState(
-      targetValue =
-        if (isModified) {
-          MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f)
-        } else {
-          MaterialTheme.colorScheme.surfaceContainerLow
-        },
-      animationSpec = tween(durationMillis = 150),
-      label = "oppCardBg",
-    )
-
-  Surface(
-    onClick = onClick,
-    color = containerColor,
-    shape = RoundedCornerShape(16.dp),
-    border =
-      if (isModified) {
-        BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f))
-      } else {
-        null
-      },
-    modifier =
-      Modifier
-        .fillMaxWidth()
-        .heightIn(min = 60.dp)
-        .testTag(testTag),
-  ) {
-    Row(
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-      Surface(
-        color =
-          if (isModified) {
-            MaterialTheme.colorScheme.tertiary
-          } else {
-            MaterialTheme.colorScheme.surfaceContainerHighest
-          },
-        shape = RoundedCornerShape(10.dp),
-        modifier = Modifier.widthIn(min = 42.dp),
-      ) {
-        Box(
-          contentAlignment = Alignment.Center,
-          modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-        ) {
-          Text(
-            text = "#${index.toString().padStart(2, '0')}",
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold,
-            color =
-              if (isModified) {
-                MaterialTheme.colorScheme.onTertiary
-              } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-              },
-          )
-        }
-      }
-
-      Column(
-        modifier = Modifier.weight(1f),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-      ) {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          Text(
-            text = freqLabel,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-          )
-          if (isModified) {
-            Surface(
-              color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.16f),
-              shape = RoundedCornerShape(6.dp),
-            ) {
-              Text(
-                text = "Edited",
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.tertiary,
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-              )
-            }
-          }
-          if (hasWarning) {
-            Icon(
-              imageVector = Icons.Rounded.WarningAmber,
-              contentDescription = "Value outside recommended range",
-              tint = MaterialTheme.colorScheme.error,
-              modifier = Modifier.size(16.dp),
-            )
-          }
-        }
-        if (subtitle != null) {
-          Text(
-            text = subtitle,
-            style = MaterialTheme.typography.bodySmall,
-            color =
-              if (hasWarning) {
-                MaterialTheme.colorScheme.error
-              } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-              },
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-          )
-        }
-      }
-
-      Spacer(Modifier.size(4.dp))
-
-      Text(
-        text = voltLabel,
-        style = MaterialTheme.typography.titleMedium,
-        fontWeight = FontWeight.Bold,
-        color = MaterialTheme.colorScheme.primary,
-        maxLines = 1,
       )
     }
   }

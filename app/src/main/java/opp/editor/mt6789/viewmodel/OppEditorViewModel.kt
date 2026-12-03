@@ -299,6 +299,21 @@ class OppEditorViewModel : ViewModel() {
     return null
   }
 
+  fun adjustCpuEntry(
+    cluster: CpuCluster,
+    index: Int,
+    freqDeltaMhz: Int,
+    voltDelta10uV: Int,
+    sync: Boolean,
+  ) {
+    val doc = _uiState.value.cpuDocument ?: return
+    val table = doc.tables.firstOrNull { it.cluster == cluster } ?: return
+    val entry = table.entries.getOrNull(index) ?: return
+    val newFreq = (entry.freqMhz + freqDeltaMhz).coerceIn(1, McupmCodec.MAX_FREQ_MHZ)
+    val newVolt = (entry.volt + voltDelta10uV).coerceIn(45_000, McupmCodec.MAX_VOLT_10UV)
+    updateCpuEntry(cluster, index, newFreq, newVolt, entry.posdiv, sync)
+  }
+
   fun applyBulkCpuVoltOffset(cluster: CpuCluster, deltaMv: Int) {
     val doc = _uiState.value.cpuDocument ?: return
     val delta10uV = deltaMv * 100
@@ -414,6 +429,21 @@ class OppEditorViewModel : ViewModel() {
       )
     }
     return null
+  }
+
+  fun adjustGpuEntry(
+    index: Int,
+    freqDeltaKhz: Long,
+    voltDelta10uV: Long,
+    vsramDelta10uV: Long,
+    sync: Boolean,
+  ) {
+    val doc = _uiState.value.gpuDocument ?: return
+    val entry = doc.entries.getOrNull(index) ?: return
+    val newFreq = (entry.freqKhz + freqDeltaKhz).coerceIn(1000L, 2000_000L)
+    val newVolt = (entry.volt + voltDelta10uV).coerceIn(OppValidator.GPU_CUSTOM_MIN_VOLT_10UV, OppValidator.GPU_CUSTOM_MAX_VOLT_10UV)
+    val newVsram = (entry.vsram + vsramDelta10uV).coerceIn(OppValidator.GPU_CUSTOM_MIN_VOLT_10UV, OppValidator.GPU_CUSTOM_MAX_VOLT_10UV)
+    updateGpuEntry(index, newFreq, newVolt, newVsram, entry.posdiv, entry.vaging, sync)
   }
 
   fun applyBulkGpuVoltOffset(deltaMv: Int) {
