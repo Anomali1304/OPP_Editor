@@ -150,6 +150,7 @@ sealed interface ParseResult {
 }
 
 enum class MainTab(val label: String) {
+  HOME("Home"),
   CPU("CPU"),
   GPU("GPU"),
   FLASHER("Flasher"),

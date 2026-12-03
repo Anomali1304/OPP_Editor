@@ -9,6 +9,7 @@ import opp.editor.mt6789.data.RootFlasher
 import opp.editor.mt6789.model.CpuCluster
 import opp.editor.mt6789.model.FlashPartition
 import opp.editor.mt6789.model.FlashSlotTarget
+import opp.editor.mt6789.model.MainTab
 import opp.editor.mt6789.model.OppDocument
 import opp.editor.mt6789.model.ParseResult
 import opp.editor.mt6789.viewmodel.OppEditorViewModel
@@ -20,6 +21,41 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class OppEditorViewModelTest {
+
+  @Test
+  fun `initial tab is Home and inline edits coalesce undo per row`() {
+    val bytes = buildStockMcupm()
+    val parsed = (McupmParser.parse("mcupm.img", bytes) as ParseResult.Success).document
+      as OppDocument.CpuMcupmDocument
+
+    val vm = OppEditorViewModel()
+    assertEquals(MainTab.HOME, vm.uiState.value.selectedTab)
+
+    vm.loadParsedDocument(parsed)
+    assertEquals(MainTab.CPU, vm.uiState.value.selectedTab)
+
+    // Consecutive inline edits on the same row create a single undo snapshot
+    assertNull(vm.updateCpuEntry(CpuCluster.LITTLE_CPU, index = 23, freqMhz = 480, volt = 64000, posdiv = 2))
+    assertNull(vm.updateCpuEntry(CpuCluster.LITTLE_CPU, index = 23, freqMhz = 475, volt = 63750, posdiv = 2))
+    assertEquals(1, vm.uiState.value.undoStackSize)
+
+    // Editing a different row pushes a new undo snapshot
+    assertNull(vm.updateCpuEntry(CpuCluster.LITTLE_CPU, index = 22, freqMhz = 520, volt = 66000, posdiv = 2))
+    assertEquals(2, vm.uiState.value.undoStackSize)
+
+    // Undo restores the pre-edit state of row 22 while keeping row 23's coalesced edit
+    vm.undo()
+    assertEquals(1, vm.uiState.value.undoStackSize)
+    val midDoc = vm.uiState.value.document as OppDocument.CpuMcupmDocument
+    assertEquals(475, midDoc.tables.first().entries[23].freqMhz)
+    assertEquals(1, midDoc.tables.first().entries.dropLast(1).count { it.isModified })
+
+    // Second undo restores back to completely original row 23
+    vm.undo()
+    assertEquals(0, vm.uiState.value.undoStackSize)
+    val origDoc = vm.uiState.value.document as OppDocument.CpuMcupmDocument
+    assertEquals(0, origDoc.modifiedCount)
+  }
 
   @Test
   fun `viewModel mirrors dup row, supports undo, and resets to original`() {
