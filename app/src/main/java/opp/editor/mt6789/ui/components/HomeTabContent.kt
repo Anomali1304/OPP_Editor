@@ -66,7 +66,6 @@ fun HomeTabContent(
       contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 112.dp),
       verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-      // Hero Overview Card
       item {
         Surface(
           color = MaterialTheme.colorScheme.primaryContainer,
@@ -112,7 +111,6 @@ fun HomeTabContent(
         }
       }
 
-      // CPU Card
       item {
         HomeActionCard(
           title = "CPU Table (mcupm.img)",
@@ -148,7 +146,6 @@ fun HomeTabContent(
         )
       }
 
-      // GPU Card
       item {
         HomeActionCard(
           title = "GPU Table (mtk_gpufreq_mt6789.ko)",
@@ -175,7 +172,6 @@ fun HomeTabContent(
         )
       }
 
-      // Flasher Card
       item {
         val flashStatus =
           when {
@@ -202,7 +198,6 @@ fun HomeTabContent(
         )
       }
 
-      // Quick Guide Card
       item {
         Card(
           colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
