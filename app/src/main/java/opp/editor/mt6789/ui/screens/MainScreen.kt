@@ -318,9 +318,9 @@ fun MainScreen(
                     val subtitle =
                       when (doc) {
                         is OppDocument.CpuMcupmDocument ->
-                          if (doc.modifiedCount > 0) "${doc.modifiedCount} modified" else "3 tables (Little/Big/Bus)"
+                          if (doc.modifiedCount > 0) "${doc.modifiedCount} modified" else "Little · Big · Bus"
                         is OppDocument.GpuFreqDocument ->
-                          if (doc.modifiedCount > 0) "${doc.modifiedCount} modified" else "${doc.entries.size} entries (freq/volt/VSRAM)"
+                          if (doc.modifiedCount > 0) "${doc.modifiedCount} modified" else "${doc.entries.size} levels (MHz / mV)"
                       }
                     Text(
                       text = subtitle,
@@ -460,7 +460,7 @@ fun MainScreen(
                 if (gpuDoc == null) {
                   EmptyTabState(
                     title = "GPU",
-                    subtitle = "Frequency, voltage, and VSRAM table",
+                    subtitle = "Frequency & voltage table (MHz / mV)",
                     icon = Icons.Rounded.DeveloperBoard,
                     iconBg = MaterialTheme.colorScheme.tertiaryContainer,
                     iconFg = MaterialTheme.colorScheme.onTertiaryContainer,

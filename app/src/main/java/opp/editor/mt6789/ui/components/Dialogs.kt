@@ -86,7 +86,7 @@ fun ExportWarningDialog(
             if (targetType == TargetFileType.GPUFREQ_KO) {
               Text(
                 text =
-                  "Related tables (segment/mcl50/avs/aging/limit) may override g_default_gpu at init, and DTB regulator limits can still reject high voltages.",
+                  "Some kernel driver tables or regulator limits may still override values at boot.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onErrorContainer,
               )

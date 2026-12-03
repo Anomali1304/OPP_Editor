@@ -6,15 +6,25 @@ object Formatters {
 
   fun formatMv(volt10uV: Int): String = formatMv(volt10uV.toLong())
 
-  fun formatMv(volt10uV: Long): String {
+  fun formatMv(volt10uV: Long): String = "${formatMvValue(volt10uV)} mV"
+
+  fun formatMvValue(volt10uV: Int): String = formatMvValue(volt10uV.toLong())
+
+  fun formatMvValue(volt10uV: Long): String {
     val whole = volt10uV / 100L
     val frac = volt10uV % 100L
     return if (frac == 0L) {
-      "$whole mV"
+      whole.toString()
     } else {
-      val trimmed = String.format(Locale.US, "%.2f", volt10uV / 100.0).trimEnd('0').trimEnd('.')
-      "$trimmed mV"
+      String.format(Locale.US, "%.2f", volt10uV / 100.0).trimEnd('0').trimEnd('.')
     }
+  }
+
+  fun parseMvTo10uV(input: String): Long? {
+    val normalized = input.trim().replace(',', '.')
+    val mv = normalized.toDoubleOrNull() ?: return null
+    if (!mv.isFinite() || mv < 0.0) return null
+    return kotlin.math.round(mv * 100.0).toLong()
   }
 
   fun formatHex32(word: Int): String {
@@ -33,15 +43,23 @@ object Formatters {
 
   fun formatHexOffset(offset: Int): String = formatHexOffset(offset.toLong() and 0xFFFF_FFFFL)
 
-  fun formatKhzToMhz(freqKhz: Long): String {
+  fun formatKhzToMhz(freqKhz: Long): String = "${formatMhzValueFromKhz(freqKhz)} MHz"
+
+  fun formatMhzValueFromKhz(freqKhz: Long): String {
     val whole = freqKhz / 1000L
     val rem = freqKhz % 1000L
     return if (rem == 0L) {
-      "$whole MHz"
+      whole.toString()
     } else {
-      val trimmed = String.format(Locale.US, "%.3f", freqKhz / 1000.0).trimEnd('0').trimEnd('.')
-      "$trimmed MHz"
+      String.format(Locale.US, "%.3f", freqKhz / 1000.0).trimEnd('0').trimEnd('.')
     }
+  }
+
+  fun parseMhzToKhz(input: String): Long? {
+    val normalized = input.trim().replace(',', '.')
+    val mhz = normalized.toDoubleOrNull() ?: return null
+    if (!mhz.isFinite() || mhz < 0.0) return null
+    return kotlin.math.round(mhz * 1000.0).toLong()
   }
 
   fun formatLeU32Bytes(word: Long): String {

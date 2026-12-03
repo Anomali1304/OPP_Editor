@@ -210,7 +210,12 @@ class OppBinaryParserTest {
     assertEquals("1000 mV", Formatters.formatMv(100000))
     assertEquals("862.5 mV", Formatters.formatMv(86250))
     assertEquals("668.75 mV", Formatters.formatMv(66875))
+    assertEquals("862.5", Formatters.formatMvValue(86250))
+    assertEquals(86250L, Formatters.parseMvTo10uV("862.5"))
+    assertEquals(100000L, Formatters.parseMvTo10uV("1000"))
     assertEquals("1100 MHz", Formatters.formatKhzToMhz(1_100_000L))
+    assertEquals("850.5", Formatters.formatMhzValueFromKhz(850_500L))
+    assertEquals(850_500L, Formatters.parseMhzToKhz("850.5"))
     assertEquals("mcupm_mod.img", Formatters.buildModFilename("mcupm.img"))
     assertEquals("mtk_gpufreq_mt6789_mod.ko", Formatters.buildModFilename("mtk_gpufreq_mt6789.ko"))
   }

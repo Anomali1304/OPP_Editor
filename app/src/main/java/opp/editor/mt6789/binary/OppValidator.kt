@@ -4,6 +4,7 @@ import kotlin.math.abs
 import opp.editor.mt6789.model.CpuOppTable
 import opp.editor.mt6789.model.GpuOppEntry
 import opp.editor.mt6789.model.OppDocument
+import opp.editor.mt6789.util.Formatters
 
 data class ValidationResult(
   val isValid: Boolean,
@@ -33,17 +34,17 @@ object OppValidator {
     if (freqMhz !in 1..McupmCodec.MAX_FREQ_MHZ) {
       return ValidationResult(
         false,
-        "Frequency must fit in 12 bits (1–${McupmCodec.MAX_FREQ_MHZ} MHz).",
+        "Frequency must be between 1 and ${McupmCodec.MAX_FREQ_MHZ} MHz.",
       )
     }
     if (volt !in 1..McupmCodec.MAX_VOLT_10UV) {
       return ValidationResult(
         false,
-        "Voltage must fit in 17 bits (1–${McupmCodec.MAX_VOLT_10UV} in 10 µV units).",
+        "Voltage must be between 1 and ${Formatters.formatMv(McupmCodec.MAX_VOLT_10UV)}.",
       )
     }
     if (posdiv !in 0..McupmCodec.MAX_POSDIV) {
-      return ValidationResult(false, "posdiv must be 0, 1, or 2.")
+      return ValidationResult(false, "Invalid frequency divider.")
     }
 
     val entries = table.entries
@@ -52,7 +53,7 @@ object OppValidator {
       if (freqMhz > prevFreq) {
         return ValidationResult(
           false,
-          "Frequency must be non-increasing: cannot exceed row #${index - 1} ($prevFreq MHz).",
+          "Cannot exceed row #${index - 1} ($prevFreq MHz).",
         )
       }
     }
@@ -62,7 +63,7 @@ object OppValidator {
       if (freqMhz < nextFreq) {
         return ValidationResult(
           false,
-          "Frequency must be non-increasing: cannot be below row #$nextCheckIndex ($nextFreq MHz).",
+          "Cannot be lower than row #$nextCheckIndex ($nextFreq MHz).",
         )
       }
     }
@@ -76,23 +77,23 @@ object OppValidator {
   ): List<String> {
     val warnings = ArrayList<String>(4)
     if (vsram < volt) {
-      warnings += "vsram ($vsram) is below volt ($volt); driver expects vsram >= volt."
+      warnings += "VSRAM (${Formatters.formatMv(vsram)}) is below voltage (${Formatters.formatMv(volt)})."
     }
     if (freqKhz !in GPU_CUSTOM_MIN_FREQ_KHZ..GPU_CUSTOM_MAX_FREQ_KHZ) {
       warnings +=
-        "Frequency $freqKhz kHz is outside driver custom range ($GPU_CUSTOM_MIN_FREQ_KHZ–$GPU_CUSTOM_MAX_FREQ_KHZ kHz)."
+        "Frequency ${Formatters.formatKhzToMhz(freqKhz)} is outside recommended range (${Formatters.formatKhzToMhz(GPU_CUSTOM_MIN_FREQ_KHZ)}–${Formatters.formatKhzToMhz(GPU_CUSTOM_MAX_FREQ_KHZ)})."
     }
     if (volt !in GPU_CUSTOM_MIN_VOLT_10UV..GPU_CUSTOM_MAX_VOLT_10UV) {
       warnings +=
-        "volt $volt is outside driver range ($GPU_CUSTOM_MIN_VOLT_10UV–$GPU_CUSTOM_MAX_VOLT_10UV)."
+        "Voltage ${Formatters.formatMv(volt)} is outside recommended range (${Formatters.formatMv(GPU_CUSTOM_MIN_VOLT_10UV)}–${Formatters.formatMv(GPU_CUSTOM_MAX_VOLT_10UV)})."
     }
     if (vsram !in GPU_CUSTOM_MIN_VOLT_10UV..GPU_CUSTOM_MAX_VOLT_10UV) {
       warnings +=
-        "vsram $vsram is outside driver range ($GPU_CUSTOM_MIN_VOLT_10UV–$GPU_CUSTOM_MAX_VOLT_10UV)."
+        "VSRAM ${Formatters.formatMv(vsram)} is outside recommended range (${Formatters.formatMv(GPU_CUSTOM_MIN_VOLT_10UV)}–${Formatters.formatMv(GPU_CUSTOM_MAX_VOLT_10UV)})."
     }
     if (abs(vsram - volt) > GPU_MAX_VSRAM_STEP_10UV) {
       warnings +=
-        "|vsram - volt| (${abs(vsram - volt)}) exceeds 20000 step limit (DTB regulator may also reject)."
+        "Voltage difference exceeds 200 mV safety limit."
     }
     return warnings
   }
@@ -120,22 +121,22 @@ object OppValidator {
       return ValidationResult(false, "Row index $index out of range.")
     }
     if (freqKhz !in 0L..MAX_U32) {
-      return ValidationResult(false, "Frequency (kHz) must fit in u32 (0–$MAX_U32).")
+      return ValidationResult(false, "Frequency value is out of range.")
     }
     if (volt !in 0L..MAX_U32) {
-      return ValidationResult(false, "volt must fit in u32 (0–$MAX_U32).")
+      return ValidationResult(false, "Voltage value is out of range.")
     }
     if (vsram !in 0L..MAX_U32) {
-      return ValidationResult(false, "vsram must fit in u32 (0–$MAX_U32).")
+      return ValidationResult(false, "VSRAM voltage is out of range.")
     }
     if (posdiv !in 0L..MAX_U32) {
-      return ValidationResult(false, "posdiv must fit in u32 (0–$MAX_U32).")
+      return ValidationResult(false, "Divider value is out of range.")
     }
     if (vaging !in 0L..MAX_U32) {
-      return ValidationResult(false, "vaging must fit in u32 (0–$MAX_U32).")
+      return ValidationResult(false, "Aging offset is out of range.")
     }
     if (power !in 0L..MAX_U32) {
-      return ValidationResult(false, "power must fit in u32 (0–$MAX_U32).")
+      return ValidationResult(false, "Power value is out of range.")
     }
 
     if (index > 0) {
@@ -143,7 +144,7 @@ object OppValidator {
       if (freqKhz > prevFreq) {
         return ValidationResult(
           false,
-          "Frequency must be non-increasing: cannot exceed row #${index - 1} ($prevFreq kHz).",
+          "Cannot exceed row #${index - 1} (${Formatters.formatKhzToMhz(prevFreq)}).",
         )
       }
     }
@@ -152,7 +153,7 @@ object OppValidator {
       if (freqKhz < nextFreq) {
         return ValidationResult(
           false,
-          "Frequency must be non-increasing: cannot be below row #${index + 1} ($nextFreq kHz).",
+          "Cannot be lower than row #${index + 1} (${Formatters.formatKhzToMhz(nextFreq)}).",
         )
       }
     }

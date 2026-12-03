@@ -29,30 +29,24 @@ import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import opp.editor.mt6789.binary.McupmCodec
@@ -60,7 +54,6 @@ import opp.editor.mt6789.binary.OppValidator
 import opp.editor.mt6789.model.CpuOppEntry
 import opp.editor.mt6789.model.CpuOppTable
 import opp.editor.mt6789.model.GpuOppEntry
-import opp.editor.mt6789.ui.theme.MonoTextStyle
 import opp.editor.mt6789.util.Formatters
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -95,13 +88,13 @@ fun CpuEditSheet(
         ) {
           Icon(Icons.Rounded.Info, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
           Text(
-            text = "Row #${entry.index} (dup)",
+            text = "Level #${entry.index} (Mirror)",
             style = MaterialTheme.typography.titleLarge,
           )
         }
         Text(
           text =
-            "The last row mirrors row #${table.entries.size - 2}. Edit row #${table.entries.size - 2} to update both.",
+            "The last level automatically mirrors Level #${table.entries.size - 2}. Edit Level #${table.entries.size - 2} to update both.",
           style = MaterialTheme.typography.bodyMedium,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -125,25 +118,28 @@ fun CpuEditSheet(
     }
 
     var freqText by remember(entry.index) { mutableStateOf(entry.freqMhz.toString()) }
-    var voltText by remember(entry.index) { mutableStateOf(entry.volt.toString()) }
-    var selectedPosdiv by remember(entry.index) { mutableIntStateOf(entry.posdiv.coerceIn(0, 2)) }
+    var voltMvText by remember(entry.index) { mutableStateOf(Formatters.formatMvValue(entry.volt)) }
     var submitError by remember(entry.index) { mutableStateOf<String?>(null) }
 
     val parsedFreq = freqText.toIntOrNull()
-    val parsedVolt = voltText.toIntOrNull()
-    val liveValidation =
-      if (parsedFreq == null || parsedVolt == null) {
-        "Enter valid integer values."
+    val parsedVolt10uV = Formatters.parseMvTo10uV(voltMvText)?.toInt()
+    val resolvedPosdiv =
+      if (parsedFreq == null || parsedFreq == entry.freqMhz) {
+        entry.posdiv.coerceIn(0, McupmCodec.MAX_POSDIV)
       } else {
-        OppValidator.validateCpuEdit(table, entry.index, parsedFreq, parsedVolt, selectedPosdiv)
-          .errorMessage
+        when {
+          parsedFreq >= 1500 -> 0
+          parsedFreq >= 800 -> 1
+          else -> 2
+        }
       }
 
-    val previewWord0 =
-      if (parsedFreq != null && parsedVolt != null) {
-        McupmCodec.encodeWord0(parsedFreq, parsedVolt, selectedPosdiv)
+    val liveValidation =
+      if (parsedFreq == null || parsedVolt10uV == null) {
+        "Enter valid Frequency (MHz) and Voltage (mV) values."
       } else {
-        entry.word0
+        OppValidator.validateCpuEdit(table, entry.index, parsedFreq, parsedVolt10uV, resolvedPosdiv)
+          .errorMessage
       }
 
     Column(
@@ -171,10 +167,11 @@ fun CpuEditSheet(
           Text(
             text = "${table.cluster.shortTitle} · #${entry.index}",
             style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.SemiBold,
           )
           Text(
-            text = Formatters.formatHexOffset(entry.fileOffset),
-            style = MonoTextStyle,
+            text = "Original: ${entry.freqMhz} MHz · ${Formatters.formatMv(entry.volt)}",
+            style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
         }
@@ -222,80 +219,34 @@ fun CpuEditSheet(
       }
 
       OutlinedTextField(
-        value = voltText,
+        value = voltMvText,
         onValueChange = {
-          voltText = it.filter { ch -> ch.isDigit() }
+          voltMvText = sanitizeDecimalInput(it)
           submitError = null
         },
-        label = { Text("Voltage (10 µV)") },
-        supportingText = {
-          Text(parsedVolt?.let { Formatters.formatMv(it) } ?: "—")
-        },
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        label = { Text("Voltage (mV)") },
+        suffix = { Text("mV") },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
         singleLine = true,
         modifier = Modifier.fillMaxWidth().testTag("cpu_volt_input"),
       )
 
       Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf(-2500, -1250, 1250, 2500).forEach { delta ->
+        listOf(-25, -10, 10, 25).forEach { deltaMv ->
           FilledTonalButton(
             onClick = {
-              val cur = voltText.toIntOrNull() ?: entry.volt
-              voltText = (cur + delta).coerceIn(1, McupmCodec.MAX_VOLT_10UV).toString()
+              val cur10uV = Formatters.parseMvTo10uV(voltMvText) ?: entry.volt.toLong()
+              val next10uV = (cur10uV + deltaMv * 100L).coerceIn(100L, McupmCodec.MAX_VOLT_10UV.toLong())
+              voltMvText = Formatters.formatMvValue(next10uV)
               submitError = null
             },
             modifier = Modifier.weight(1f),
           ) {
-            val mvLabel = if (delta > 0) "+${delta / 100.0}" else "${delta / 100.0}"
-            Text(mvLabel.removeSuffix(".0"), style = MaterialTheme.typography.labelSmall)
+            Text(
+              text = if (deltaMv > 0) "+$deltaMv" else "$deltaMv",
+              style = MaterialTheme.typography.labelMedium,
+            )
           }
-        }
-      }
-
-      Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("posdiv", style = MaterialTheme.typography.labelLarge)
-        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-          listOf(0, 1, 2).forEachIndexed { idx, value ->
-            SegmentedButton(
-              selected = selectedPosdiv == value,
-              onClick = {
-                selectedPosdiv = value
-                submitError = null
-              },
-              shape = SegmentedButtonDefaults.itemShape(index = idx, count = 3),
-              modifier = Modifier.testTag("cpu_posdiv_$value"),
-            ) {
-              Text("$value")
-            }
-          }
-        }
-      }
-
-      Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shape = MaterialTheme.shapes.medium,
-        modifier = Modifier.fillMaxWidth(),
-      ) {
-        Column(
-          modifier = Modifier.padding(12.dp),
-          verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-          Text(
-            text = "${Formatters.formatHex32(entry.originalWord0)} → ${Formatters.formatHex32(previewWord0)}",
-            style = MonoTextStyle,
-          )
-          HorizontalDivider()
-          val pwrText =
-            if (table.cluster.isBus) {
-              "w1: 0 · pwr: ${entry.pwrB.toUInt()} (read-only)"
-            } else {
-              "pwrA: ${entry.pwrA.toUInt()} · pwrB: ${entry.pwrB.toUInt()} (read-only)"
-            }
-          Text(
-            text = pwrText,
-            style = MonoTextStyle,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
         }
       }
 
@@ -343,10 +294,10 @@ fun CpuEditSheet(
           Text("Cancel")
         }
         Button(
-          enabled = activeError == null && parsedFreq != null && parsedVolt != null,
+          enabled = activeError == null && parsedFreq != null && parsedVolt10uV != null,
           onClick = {
-            if (parsedFreq != null && parsedVolt != null) {
-              val err = onSave(parsedFreq, parsedVolt, selectedPosdiv)
+            if (parsedFreq != null && parsedVolt10uV != null) {
+              val err = onSave(parsedFreq, parsedVolt10uV, resolvedPosdiv)
               if (err == null) onDismiss() else submitError = err
             }
           },
@@ -367,10 +318,6 @@ fun CpuEditSheet(
 fun GpuEditSheet(
   entries: List<GpuOppEntry>,
   entry: GpuOppEntry,
-  autoVsram: Boolean,
-  enterVoltAsEffective: Boolean,
-  onAutoVsramChange: (Boolean) -> Unit,
-  onEnterVoltAsEffectiveChange: (Boolean) -> Unit,
   onDismiss: () -> Unit,
   onSave: (
     freqKhz: Long,
@@ -383,61 +330,41 @@ fun GpuEditSheet(
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-  var freqText by remember(entry.index) { mutableStateOf(entry.freqKhz.toString()) }
-  var vagingText by remember(entry.index) { mutableStateOf(entry.vaging.toString()) }
-  var voltFieldText by remember(entry.index) {
-    val initial = if (enterVoltAsEffective) (entry.volt - entry.vaging).coerceAtLeast(0L) else entry.volt
-    mutableStateOf(initial.toString())
+  var freqMhzText by remember(entry.index) {
+    mutableStateOf(Formatters.formatMhzValueFromKhz(entry.freqKhz))
   }
-  var vsramText by remember(entry.index) { mutableStateOf(entry.vsram.toString()) }
-  var selectedPosdiv by remember(entry.index) { mutableLongStateOf(entry.posdiv.coerceIn(0L, 2L)) }
+  var voltMvText by remember(entry.index) {
+    mutableStateOf(Formatters.formatMvValue(entry.volt))
+  }
   var submitError by remember(entry.index) { mutableStateOf<String?>(null) }
 
-  val parsedFreq = freqText.toLongOrNull()
-  val parsedVaging = vagingText.toLongOrNull()
-  val parsedTypedVolt = voltFieldText.toLongOrNull()
-  val computedStoredVolt =
-    if (parsedTypedVolt != null && parsedVaging != null) {
-      if (enterVoltAsEffective) parsedTypedVolt + parsedVaging else parsedTypedVolt
-    } else {
-      null
-    }
-  val parsedVsram =
-    if (autoVsram && computedStoredVolt != null) {
-      maxOf(computedStoredVolt, 75_000L)
-    } else {
-      vsramText.toLongOrNull()
-    }
+  val parsedFreqKhz = Formatters.parseMhzToKhz(freqMhzText)
+  val parsedVolt10uV = Formatters.parseMvTo10uV(voltMvText)
+  val computedVsram10uV = parsedVolt10uV?.let { maxOf(it, 75_000L) }
+  val resolvedPosdiv = entry.origPosdiv
+  val resolvedVaging = entry.origVaging
 
   val liveValidationResult =
-    if (
-      parsedFreq == null ||
-        computedStoredVolt == null ||
-        parsedVsram == null ||
-        parsedVaging == null
-    ) {
-      opp.editor.mt6789.binary.ValidationResult(false, "Enter valid integer values.")
+    if (parsedFreqKhz == null || parsedVolt10uV == null || computedVsram10uV == null) {
+      opp.editor.mt6789.binary.ValidationResult(
+        false,
+        "Enter valid Frequency (MHz) and Voltage (mV) values.",
+      )
     } else {
       OppValidator.validateGpuEdit(
         entries = entries,
         index = entry.index,
-        freqKhz = parsedFreq,
-        volt = computedStoredVolt,
-        vsram = parsedVsram,
-        posdiv = selectedPosdiv,
-        vaging = parsedVaging,
+        freqKhz = parsedFreqKhz,
+        volt = parsedVolt10uV,
+        vsram = computedVsram10uV,
+        posdiv = resolvedPosdiv,
+        vaging = resolvedVaging,
         power = entry.origPower,
       )
     }
 
   val activeError = submitError ?: liveValidationResult.errorMessage
   val liveWarnings = if (activeError == null) liveValidationResult.warnings else emptyList()
-
-  val previewStoredVolt = computedStoredVolt ?: entry.volt
-  val previewVaging = parsedVaging ?: entry.vaging
-  val previewVsram = parsedVsram ?: entry.vsram
-  val previewEffVolt = previewStoredVolt - previewVaging
-  val previewEffVsram = maxOf(previewEffVolt, 75_000L)
 
   ModalBottomSheet(
     onDismissRequest = onDismiss,
@@ -458,7 +385,7 @@ fun GpuEditSheet(
           )
           .padding(horizontal = 24.dp, vertical = 8.dp)
           .navigationBarsPadding(),
-      verticalArrangement = Arrangement.spacedBy(12.dp),
+      verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
       Row(
         modifier = Modifier.fillMaxWidth(),
@@ -469,10 +396,12 @@ fun GpuEditSheet(
           Text(
             text = "GPU · #${entry.index}",
             style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.SemiBold,
           )
           Text(
-            text = "${Formatters.formatHexOffset(entry.fileOffset)} · power: ${entry.origPower} (read-only)",
-            style = MonoTextStyle,
+            text =
+              "Original: ${Formatters.formatKhzToMhz(entry.origFreqKhz)} · ${Formatters.formatMv(entry.origVolt)}",
+            style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
         }
@@ -491,287 +420,67 @@ fun GpuEditSheet(
         }
       }
 
-      Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = MaterialTheme.shapes.medium,
-        modifier = Modifier.fillMaxWidth(),
-      ) {
-        Column(
-          modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-          verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-              Text("Auto VSRAM", style = MaterialTheme.typography.bodyMedium)
-              Text(
-                "vsram = max(volt, 75000)",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
-            Switch(
-              checked = autoVsram,
-              onCheckedChange = { checked ->
-                onAutoVsramChange(checked)
-                if (checked && computedStoredVolt != null) {
-                  vsramText = maxOf(computedStoredVolt, 75_000L).toString()
-                }
-              },
-              modifier = Modifier.testTag("gpu_auto_vsram_switch"),
-            )
-          }
-
-          HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-              Text("Enter volt as effective", style = MaterialTheme.typography.bodyMedium)
-              Text(
-                "stored volt = typed + vaging",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
-            Switch(
-              checked = enterVoltAsEffective,
-              onCheckedChange = { checked ->
-                val curVaging = parsedVaging ?: entry.vaging
-                val curTyped = voltFieldText.toLongOrNull()
-                if (curTyped != null) {
-                  val converted =
-                    if (checked) {
-                      (curTyped - curVaging).coerceAtLeast(0L)
-                    } else {
-                      curTyped + curVaging
-                    }
-                  voltFieldText = converted.toString()
-                }
-                onEnterVoltAsEffectiveChange(checked)
-              },
-              modifier = Modifier.testTag("gpu_effective_volt_switch"),
-            )
-          }
-        }
-      }
-
       OutlinedTextField(
-        value = freqText,
+        value = freqMhzText,
         onValueChange = {
-          freqText = it.filter { ch -> ch.isDigit() }
+          freqMhzText = sanitizeDecimalInput(it)
           submitError = null
         },
-        label = { Text("Frequency (kHz)") },
-        supportingText = {
-          val mhz = parsedFreq?.let { Formatters.formatKhzToMhz(it) } ?: "—"
-          Text(mhz)
-        },
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        label = { Text("Frequency (MHz)") },
+        suffix = { Text("MHz") },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
         singleLine = true,
         modifier = Modifier.fillMaxWidth().testTag("gpu_freq_input"),
       )
 
       Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf(-50_000L, -25_000L, 25_000L, 50_000L).forEach { delta ->
+        listOf(-50, -25, 25, 50).forEach { deltaMhz ->
           FilledTonalButton(
             onClick = {
-              val cur = freqText.toLongOrNull() ?: entry.freqKhz
-              freqText = (cur + delta).coerceAtLeast(0L).toString()
+              val curKhz = Formatters.parseMhzToKhz(freqMhzText) ?: entry.freqKhz
+              val nextKhz = (curKhz + deltaMhz * 1000L).coerceAtLeast(1000L)
+              freqMhzText = Formatters.formatMhzValueFromKhz(nextKhz)
               submitError = null
             },
             modifier = Modifier.weight(1f),
           ) {
-            val label = if (delta > 0) "+${delta / 1000}M" else "${delta / 1000}M"
-            Text(label, style = MaterialTheme.typography.labelSmall)
+            Text(
+              text = if (deltaMhz > 0) "+$deltaMhz" else "$deltaMhz",
+              style = MaterialTheme.typography.labelMedium,
+            )
           }
         }
       }
 
       OutlinedTextField(
-        value = voltFieldText,
-        onValueChange = { raw ->
-          voltFieldText = raw.filter { ch -> ch.isDigit() }
-          val typed = voltFieldText.toLongOrNull()
-          val ag = parsedVaging ?: entry.vaging
-          if (autoVsram && typed != null) {
-            val newStored = if (enterVoltAsEffective) typed + ag else typed
-            vsramText = maxOf(newStored, 75_000L).toString()
-          }
+        value = voltMvText,
+        onValueChange = {
+          voltMvText = sanitizeDecimalInput(it)
           submitError = null
         },
-        label = {
-          Text(
-            if (enterVoltAsEffective) "Effective voltage (10 µV)" else "Voltage (10 µV)",
-          )
-        },
-        supportingText = {
-          val mvStr = parsedTypedVolt?.let { Formatters.formatMv(it) } ?: "—"
-          val storedStr =
-            if (enterVoltAsEffective && computedStoredVolt != null) {
-              " · stored: $computedStoredVolt (${Formatters.formatMv(computedStoredVolt)})"
-            } else {
-              ""
-            }
-          Text("$mvStr$storedStr")
-        },
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        label = { Text("Voltage (mV)") },
+        suffix = { Text("mV") },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
         singleLine = true,
         modifier = Modifier.fillMaxWidth().testTag("gpu_volt_input"),
       )
 
       Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf(-2500L, -1250L, 1250L, 2500L).forEach { delta ->
+        listOf(-25, -10, 10, 25).forEach { deltaMv ->
           FilledTonalButton(
             onClick = {
-              val cur = voltFieldText.toLongOrNull() ?: 0L
-              val nextTyped = (cur + delta).coerceAtLeast(0L)
-              voltFieldText = nextTyped.toString()
-              val ag = parsedVaging ?: entry.vaging
-              if (autoVsram) {
-                val newStored = if (enterVoltAsEffective) nextTyped + ag else nextTyped
-                vsramText = maxOf(newStored, 75_000L).toString()
-              }
+              val cur10uV = Formatters.parseMvTo10uV(voltMvText) ?: entry.volt
+              val next10uV = (cur10uV + deltaMv * 100L).coerceAtLeast(100L)
+              voltMvText = Formatters.formatMvValue(next10uV)
               submitError = null
             },
             modifier = Modifier.weight(1f),
           ) {
-            val mvLabel = if (delta > 0) "+${delta / 100.0}" else "${delta / 100.0}"
-            Text(mvLabel.removeSuffix(".0"), style = MaterialTheme.typography.labelSmall)
-          }
-        }
-      }
-
-      OutlinedTextField(
-        value = if (autoVsram && computedStoredVolt != null) maxOf(computedStoredVolt, 75_000L).toString() else vsramText,
-        onValueChange = {
-          if (!autoVsram) {
-            vsramText = it.filter { ch -> ch.isDigit() }
-            submitError = null
-          }
-        },
-        enabled = !autoVsram,
-        readOnly = autoVsram,
-        label = { Text("VSRAM (10 µV)") },
-        supportingText = {
-          val mv = parsedVsram?.let { Formatters.formatMv(it) } ?: "—"
-          val suffix = if (autoVsram) " · auto max(volt, 75000)" else ""
-          Text("$mv$suffix")
-        },
-        trailingIcon = {
-          if (!autoVsram) {
-            TextButton(
-              onClick = {
-                if (computedStoredVolt != null) {
-                  vsramText = maxOf(computedStoredVolt, 75_000L).toString()
-                  submitError = null
-                }
-              },
-            ) {
-              Text("Auto")
-            }
-          }
-        },
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-        singleLine = true,
-        modifier = Modifier.fillMaxWidth().testTag("gpu_vsram_input"),
-      )
-
-      Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-          Text("posdiv", style = MaterialTheme.typography.labelLarge)
-          SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-            listOf(0L, 1L, 2L).forEachIndexed { idx, value ->
-              SegmentedButton(
-                selected = selectedPosdiv == value,
-                onClick = {
-                  selectedPosdiv = value
-                  submitError = null
-                },
-                shape = SegmentedButtonDefaults.itemShape(index = idx, count = 3),
-                modifier = Modifier.testTag("gpu_posdiv_$value"),
-              ) {
-                Text("$value")
-              }
-            }
-          }
-        }
-        OutlinedTextField(
-          value = vagingText,
-          onValueChange = { raw ->
-            vagingText = raw.filter { ch -> ch.isDigit() }
-            val newAg = vagingText.toLongOrNull()
-            val typed = voltFieldText.toLongOrNull()
-            if (autoVsram && enterVoltAsEffective && newAg != null && typed != null) {
-              vsramText = maxOf(typed + newAg, 75_000L).toString()
-            }
-            submitError = null
-          },
-          label = { Text("vaging") },
-          supportingText = {
-            Text(parsedVaging?.let { Formatters.formatMv(it) } ?: "—")
-          },
-          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-          singleLine = true,
-          modifier = Modifier.weight(1f).testTag("gpu_vaging_input"),
-        )
-      }
-
-      Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shape = MaterialTheme.shapes.medium,
-        modifier = Modifier.fillMaxWidth(),
-      ) {
-        Column(
-          modifier = Modifier.padding(12.dp),
-          verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-          Text(
-            text =
-              "Effective volt: $previewEffVolt (${Formatters.formatMv(previewEffVolt)}) · " +
-                "vsram: $previewEffVsram (${Formatters.formatMv(previewEffVsram)})",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.primary,
-          )
-          Text(
-            text = "Applied by the driver at init only when g_aging_enable != 0.",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-          HorizontalDivider()
-          val beforeRaw =
-            Formatters.formatGpuRawHex(
-              entry.origFreqKhz,
-              entry.origVolt,
-              entry.origVsram,
-              entry.origPosdiv,
-              entry.origVaging,
-              entry.origPower,
+            Text(
+              text = if (deltaMv > 0) "+$deltaMv" else "$deltaMv",
+              style = MaterialTheme.typography.labelMedium,
             )
-          val afterRaw =
-            Formatters.formatGpuRawHex(
-              parsedFreq ?: entry.freqKhz,
-              previewStoredVolt,
-              previewVsram,
-              selectedPosdiv,
-              previewVaging,
-              entry.origPower,
-            )
-          Text(
-            text = "Before: $beforeRaw",
-            style = MonoTextStyle,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-          Text(
-            text = "After : $afterRaw",
-            style = MonoTextStyle,
-          )
+          }
         }
       }
 
@@ -839,7 +548,7 @@ fun GpuEditSheet(
                   modifier = Modifier.size(18.dp),
                 )
                 Text(
-                  text = "Driver warnings (non-blocking)",
+                  text = "Safety note",
                   style = MaterialTheme.typography.labelMedium,
                   color = MaterialTheme.colorScheme.onSecondaryContainer,
                 )
@@ -866,24 +575,18 @@ fun GpuEditSheet(
         Button(
           enabled =
             activeError == null &&
-              parsedFreq != null &&
-              computedStoredVolt != null &&
-              parsedVsram != null &&
-              parsedVaging != null,
+              parsedFreqKhz != null &&
+              parsedVolt10uV != null &&
+              computedVsram10uV != null,
           onClick = {
-            if (
-              parsedFreq != null &&
-                computedStoredVolt != null &&
-                parsedVsram != null &&
-                parsedVaging != null
-            ) {
+            if (parsedFreqKhz != null && parsedVolt10uV != null && computedVsram10uV != null) {
               val err =
                 onSave(
-                  parsedFreq,
-                  computedStoredVolt,
-                  parsedVsram,
-                  selectedPosdiv,
-                  parsedVaging,
+                  parsedFreqKhz,
+                  parsedVolt10uV,
+                  computedVsram10uV,
+                  resolvedPosdiv,
+                  resolvedVaging,
                 )
               if (err == null) onDismiss() else submitError = err
             }
@@ -898,4 +601,18 @@ fun GpuEditSheet(
       Spacer(Modifier.height(12.dp))
     }
   }
+}
+
+private fun sanitizeDecimalInput(raw: String): String {
+  var seenDot = false
+  val sb = StringBuilder(raw.length)
+  for (ch in raw) {
+    if (ch.isDigit()) {
+      sb.append(ch)
+    } else if ((ch == '.' || ch == ',') && !seenDot) {
+      sb.append('.')
+      seenDot = true
+    }
+  }
+  return sb.toString()
 }
