@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -33,6 +34,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -63,7 +65,7 @@ fun CpuEditSheet(
   canGoNext: Boolean,
   onNavigateIndex: (Int) -> Unit,
   onDismiss: () -> Unit,
-  onSave: (freqMhz: Int, volt: Int, posdiv: Int) -> String?,
+  onSave: (freqMhz: Int, volt: Int, posdiv: Int, sync: Boolean) -> String?,
   onRevertRow: () -> Unit,
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -71,6 +73,7 @@ fun CpuEditSheet(
 
   var freqText by remember(entry.index) { mutableStateOf(entry.freqMhz.toString()) }
   var voltMvText by remember(entry.index) { mutableStateOf(Formatters.formatMvValue(entry.volt)) }
+  var syncEnabled by remember(entry.index) { mutableStateOf(false) }
   var submitError by remember(entry.index) { mutableStateOf<String?>(null) }
 
   val parsedFreq = freqText.toIntOrNull()
@@ -100,7 +103,7 @@ fun CpuEditSheet(
 
   fun navigateWithAutoSave(targetIndex: Int) {
     if (hasPendingChanges && parsedFreq != null && parsedVolt10uV != null) {
-      val err = onSave(parsedFreq, parsedVolt10uV, resolvedPosdiv)
+      val err = onSave(parsedFreq, parsedVolt10uV, resolvedPosdiv, syncEnabled)
       if (err != null) {
         submitError = err
         return
@@ -130,7 +133,7 @@ fun CpuEditSheet(
       ) {
         Column(modifier = Modifier.weight(1f)) {
           Text(
-            text = "${table.cluster.shortTitle} · #${entry.index}",
+            text = "${table.cluster.shortTitle} · Level #${entry.index}",
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.SemiBold,
           )
@@ -174,9 +177,39 @@ fun CpuEditSheet(
             ) {
               Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
               Spacer(Modifier.width(4.dp))
-              Text("Revert")
+              Text("Reset")
             }
           }
+        }
+      }
+
+      Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Row(
+          modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = "Sync Mode",
+              style = MaterialTheme.typography.titleSmall,
+              fontWeight = FontWeight.Medium,
+            )
+            Text(
+              text = if (syncEnabled) "Sync on: Apply delta to all levels up to this one" else "Sync off: Modify this level only",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+          Switch(
+            checked = syncEnabled,
+            onCheckedChange = { syncEnabled = it },
+            modifier = Modifier.testTag("cpu_sync_switch"),
+          )
         }
       }
 
@@ -284,7 +317,7 @@ fun CpuEditSheet(
           enabled = activeError == null && parsedFreq != null && parsedVolt10uV != null,
           onClick = {
             if (parsedFreq != null && parsedVolt10uV != null) {
-              val err = onSave(parsedFreq, parsedVolt10uV, resolvedPosdiv)
+              val err = onSave(parsedFreq, parsedVolt10uV, resolvedPosdiv, syncEnabled)
               if (err == null) onDismiss() else submitError = err
             }
           },
@@ -315,6 +348,7 @@ fun GpuEditSheet(
     vsram: Long,
     posdiv: Long,
     vaging: Long,
+    sync: Boolean,
   ) -> String?,
   onRevertRow: () -> Unit,
 ) {
@@ -329,6 +363,7 @@ fun GpuEditSheet(
   var vsramMvText by remember(entry.index) {
     mutableStateOf(Formatters.formatMvValue(entry.vsram))
   }
+  var syncEnabled by remember(entry.index) { mutableStateOf(false) }
   var submitError by remember(entry.index) { mutableStateOf<String?>(null) }
 
   val parsedFreqKhz = Formatters.parseMhzToKhz(freqMhzText)
@@ -373,6 +408,7 @@ fun GpuEditSheet(
           parsedVsram10uV,
           resolvedPosdiv,
           resolvedVaging,
+          syncEnabled,
         )
       if (err != null) {
         submitError = err
@@ -403,7 +439,7 @@ fun GpuEditSheet(
       ) {
         Column(modifier = Modifier.weight(1f)) {
           Text(
-            text = "GPU · #${entry.index}",
+            text = "GPU · Level #${entry.index}",
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.SemiBold,
           )
@@ -448,9 +484,39 @@ fun GpuEditSheet(
             ) {
               Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
               Spacer(Modifier.width(4.dp))
-              Text("Revert")
+              Text("Reset")
             }
           }
+        }
+      }
+
+      Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Row(
+          modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = "Sync Mode",
+              style = MaterialTheme.typography.titleSmall,
+              fontWeight = FontWeight.Medium,
+            )
+            Text(
+              text = if (syncEnabled) "Sync on: Apply delta to all levels up to this one" else "Sync off: Modify this level only",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+          Switch(
+            checked = syncEnabled,
+            onCheckedChange = { syncEnabled = it },
+            modifier = Modifier.testTag("gpu_sync_switch"),
+          )
         }
       }
 
@@ -647,6 +713,7 @@ fun GpuEditSheet(
                   parsedVsram10uV,
                   resolvedPosdiv,
                   resolvedVaging,
+                  syncEnabled,
                 )
               if (err == null) onDismiss() else submitError = err
             }

@@ -62,7 +62,7 @@ fun CpuOppTabContent(
   editingEntryIndex: Int?,
   onEditingEntryChange: (Int?) -> Unit,
   onSelectCpuCluster: (CpuCluster) -> Unit,
-  onUpdateCpuEntry: (CpuCluster, Int, Int, Int, Int) -> String?,
+  onUpdateCpuEntry: (CpuCluster, Int, Int, Int, Int, Boolean) -> String?,
   onApplyBulkCpuVoltOffset: (CpuCluster, Int) -> Unit,
   onRevertCpuEntry: (CpuCluster, Int) -> Unit,
 ) {
@@ -169,7 +169,6 @@ fun CpuOppTabContent(
             OppListSummaryBar(
               levelCount = visibleRows.size,
               modifiedCount = currentTable.visibleModifiedCount,
-              extraNote = "mirror row synced",
             )
           }
 
@@ -227,8 +226,8 @@ fun CpuOppTabContent(
         onEditingEntryChange(targetIdx.coerceIn(0, maxEditableIndex))
       },
       onDismiss = { onEditingEntryChange(null) },
-      onSave = { freq, volt, posdiv ->
-        onUpdateCpuEntry(activeTable.cluster, activeEntry.index, freq, volt, posdiv)
+      onSave = { freq, volt, posdiv, sync ->
+        onUpdateCpuEntry(activeTable.cluster, activeEntry.index, freq, volt, posdiv, sync)
       },
       onRevertRow = {
         onRevertCpuEntry(activeTable.cluster, activeEntry.index)
@@ -242,7 +241,7 @@ fun GpuOppTabContent(
   document: OppDocument.GpuFreqDocument,
   editingEntryIndex: Int?,
   onEditingEntryChange: (Int?) -> Unit,
-  onUpdateGpuEntry: (Int, Long, Long, Long, Long, Long) -> String?,
+  onUpdateGpuEntry: (Int, Long, Long, Long, Long, Long, Boolean) -> String?,
   onApplyBulkGpuVoltOffset: (Int) -> Unit,
   onRevertGpuEntry: (Int) -> Unit,
 ) {
@@ -310,7 +309,7 @@ fun GpuOppTabContent(
         onEditingEntryChange(targetIdx.coerceIn(0, maxIdx))
       },
       onDismiss = { onEditingEntryChange(null) },
-      onSave = { freqKhz, volt, vsram, posdiv, vaging ->
+      onSave = { freqKhz, volt, vsram, posdiv, vaging, sync ->
         onUpdateGpuEntry(
           activeGpuEntry.index,
           freqKhz,
@@ -318,6 +317,7 @@ fun GpuOppTabContent(
           vsram,
           posdiv,
           vaging,
+          sync,
         )
       },
       onRevertRow = {

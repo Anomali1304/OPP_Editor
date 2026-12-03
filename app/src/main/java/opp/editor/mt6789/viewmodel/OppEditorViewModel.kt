@@ -248,12 +248,17 @@ class OppEditorViewModel : ViewModel() {
     freqMhz: Int,
     volt: Int,
     posdiv: Int,
+    sync: Boolean = false,
   ): String? {
     val doc = _uiState.value.cpuDocument ?: return "No CPU file loaded."
     val table = doc.tables.firstOrNull { it.cluster == cluster } ?: return "Table not found."
     if (index == table.entries.lastIndex) {
       return "The last row mirrors row #${table.entries.lastIndex - 1}. Edit that row instead."
     }
+
+    val oldEntry = table.entries[index]
+    val freqDelta = freqMhz - oldEntry.freqMhz
+    val voltDelta = volt - oldEntry.volt
 
     val validation = OppValidator.validateCpuEdit(table, index, freqMhz, volt, posdiv)
     if (!validation.isValid) {
@@ -272,6 +277,11 @@ class OppEditorViewModel : ViewModel() {
               val shouldMirror = (index == tbl.entries.size - 2) && (idx == tbl.entries.size - 1)
               if (idx == index || shouldMirror) {
                 entry.copy(freqMhz = freqMhz, volt = volt, posdiv = posdiv)
+              } else if (sync && idx <= index) {
+                val nextFreq = (entry.freqMhz + freqDelta).coerceIn(1, McupmCodec.MAX_FREQ_MHZ)
+                val nextVolt = (entry.volt + voltDelta).coerceIn(45_000, McupmCodec.MAX_VOLT_10UV)
+                val nextPosdiv = if (nextFreq >= 1500) 0 else if (nextFreq >= 800) 1 else 2
+                entry.copy(freqMhz = nextFreq, volt = nextVolt, posdiv = nextPosdiv)
               } else {
                 entry
               }
@@ -344,9 +354,14 @@ class OppEditorViewModel : ViewModel() {
     vsram: Long,
     posdiv: Long,
     vaging: Long,
+    sync: Boolean = false,
   ): String? {
     val doc = _uiState.value.gpuDocument ?: return "No GPU file loaded."
     val target = doc.entries.getOrNull(index) ?: return "Row index $index out of range."
+    val freqDeltaKhz = freqKhz - target.freqKhz
+    val voltDelta = volt - target.volt
+    val vsramDelta = vsram - target.vsram
+
     val validation =
       OppValidator.validateGpuEdit(
         entries = doc.entries,
@@ -371,6 +386,18 @@ class OppEditorViewModel : ViewModel() {
             freqKhz = freqKhz,
             volt = volt,
             vsram = vsram,
+            posdiv = posdiv,
+            vaging = vaging,
+            power = entry.origPower,
+          )
+        } else if (sync && idx <= index) {
+          val nextFreqKhz = (entry.freqKhz + freqDeltaKhz).coerceIn(1000L, 2000_000L)
+          val nextVolt = (entry.volt + voltDelta).coerceIn(OppValidator.GPU_CUSTOM_MIN_VOLT_10UV, OppValidator.GPU_CUSTOM_MAX_VOLT_10UV)
+          val nextVsram = (entry.vsram + vsramDelta).coerceIn(OppValidator.GPU_CUSTOM_MIN_VOLT_10UV, OppValidator.GPU_CUSTOM_MAX_VOLT_10UV)
+          entry.copy(
+            freqKhz = nextFreqKhz,
+            volt = nextVolt,
+            vsram = nextVsram,
             posdiv = posdiv,
             vaging = vaging,
             power = entry.origPower,
