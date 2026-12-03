@@ -277,7 +277,7 @@ class OppEditorViewModel : ViewModel() {
               val shouldMirror = (index == tbl.entries.size - 2) && (idx == tbl.entries.size - 1)
               if (idx == index || shouldMirror) {
                 entry.copy(freqMhz = freqMhz, volt = volt, posdiv = posdiv)
-              } else if (sync && idx <= index) {
+              } else if (sync) {
                 val nextFreq = (entry.freqMhz + freqDelta).coerceIn(1, McupmCodec.MAX_FREQ_MHZ)
                 val nextVolt = (entry.volt + voltDelta).coerceIn(45_000, McupmCodec.MAX_VOLT_10UV)
                 val nextPosdiv = if (nextFreq >= 1500) 0 else if (nextFreq >= 800) 1 else 2
@@ -405,7 +405,7 @@ class OppEditorViewModel : ViewModel() {
             vaging = vaging,
             power = entry.origPower,
           )
-        } else if (sync && idx <= index) {
+        } else if (sync) {
           val nextFreqKhz = (entry.freqKhz + freqDeltaKhz).coerceIn(1000L, 2000_000L)
           val nextVolt = (entry.volt + voltDelta).coerceIn(OppValidator.GPU_CUSTOM_MIN_VOLT_10UV, OppValidator.GPU_CUSTOM_MAX_VOLT_10UV)
           val nextVsram = (entry.vsram + vsramDelta).coerceIn(OppValidator.GPU_CUSTOM_MIN_VOLT_10UV, OppValidator.GPU_CUSTOM_MAX_VOLT_10UV)
