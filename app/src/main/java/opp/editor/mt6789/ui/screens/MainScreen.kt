@@ -42,7 +42,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Undo
-import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.DeveloperBoard
 import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.FolderOpen
@@ -50,7 +49,6 @@ import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material3.Button
-import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -82,7 +80,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -95,18 +92,29 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import opp.editor.mt6789.R
 import opp.editor.mt6789.model.CpuCluster
-import opp.editor.mt6789.model.TargetFileType
+import opp.editor.mt6789.model.FlashPartition
+import opp.editor.mt6789.model.FlashSlotTarget
+import opp.editor.mt6789.model.MainTab
+import opp.editor.mt6789.model.OppDocument
 import opp.editor.mt6789.ui.components.CpuOppTabContent
+import opp.editor.mt6789.ui.components.FlasherTabContent
 import opp.editor.mt6789.ui.components.GpuOppTabContent
 import opp.editor.mt6789.viewmodel.OppEditorUiState
+
+private sealed interface TopBarHeaderState {
+  data object DefaultApp : TopBarHeaderState
+  data object Flasher : TopBarHeaderState
+  data class LoadedDoc(val doc: OppDocument) : TopBarHeaderState
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MainScreen(
   uiState: OppEditorUiState,
   snackbarHostState: SnackbarHostState,
-  onSelectTab: (TargetFileType) -> Unit,
+  onSelectTab: (MainTab) -> Unit,
   onPickCpuFile: () -> Unit,
   onPickGpuFile: () -> Unit,
   onSelectCpuCluster: (CpuCluster) -> Unit,
@@ -119,7 +127,15 @@ fun MainScreen(
   onUndo: () -> Unit,
   onReset: () -> Unit,
   onExport: () -> Unit,
-  onFlash: () -> Unit,
+  onOpenFlasherShortcut: () -> Unit,
+  onProbeFlashDevice: () -> Unit,
+  onSelectFlashPartition: (FlashPartition) -> Unit,
+  onSelectFlashSlotTarget: (FlashSlotTarget) -> Unit,
+  onPickFlashImage: () -> Unit,
+  onUseEditorCpuImageForFlash: () -> Unit,
+  onRequestFlashWithBackup: () -> Unit,
+  onRequestFlashWithoutBackup: () -> Unit,
+  onRequestManualReboot: () -> Unit,
 ) {
   val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
   val scope = rememberCoroutineScope()
@@ -132,7 +148,7 @@ fun MainScreen(
 
   val mainPagerState = rememberPagerState(
     initialPage = uiState.selectedTab.ordinal,
-    pageCount = { TargetFileType.entries.size },
+    pageCount = { MainTab.entries.size },
   )
 
   LaunchedEffect(uiState.selectedTab) {
@@ -153,7 +169,7 @@ fun MainScreen(
     snapshotFlow { mainPagerState.settledPage }
       .distinctUntilChanged()
       .collect { page ->
-        val settledTab = TargetFileType.entries.getOrNull(page) ?: return@collect
+        val settledTab = MainTab.entries.getOrNull(page) ?: return@collect
         if (settledTab != uiState.selectedTab) {
           editingCpuEntryIndex = null
           editingGpuEntryIndex = null
@@ -166,7 +182,7 @@ fun MainScreen(
   var backSwipeEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
 
   PredictiveBackHandler(
-    enabled = uiState.selectedTab == TargetFileType.GPUFREQ_KO && !isEditingSheetOpen,
+    enabled = uiState.selectedTab != MainTab.CPU && !isEditingSheetOpen,
   ) { progressFlow ->
     try {
       progressFlow.collectLatest { event ->
@@ -174,7 +190,7 @@ fun MainScreen(
         backSwipeEdge = event.swipeEdge
       }
       backProgress = 0f
-      onSelectTab(TargetFileType.MCUPM_IMG)
+      onSelectTab(MainTab.CPU)
     } catch (e: CancellationException) {
       scope.launch {
         animate(
@@ -187,6 +203,13 @@ fun MainScreen(
       throw e
     }
   }
+
+  val headerState =
+    when {
+      uiState.selectedTab == MainTab.FLASHER -> TopBarHeaderState.Flasher
+      activeDocument != null -> TopBarHeaderState.LoadedDoc(activeDocument)
+      else -> TopBarHeaderState.DefaultApp
+    }
 
   Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
@@ -209,7 +232,7 @@ fun MainScreen(
         TopAppBar(
           title = {
             AnimatedContent(
-              targetState = activeDocument,
+              targetState = headerState,
               transitionSpec = {
                 (fadeIn(spring(stiffness = Spring.StiffnessMedium)) +
                   slideInVertically(
@@ -229,59 +252,89 @@ fun MainScreen(
                   )
               },
               label = "topBarTitleTransition",
-            ) { doc ->
-              if (doc == null) {
-                Row(
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                  Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    shape = CircleShape,
-                    modifier = Modifier.size(44.dp),
+            ) { state ->
+              when (state) {
+                TopBarHeaderState.DefaultApp -> {
+                  Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                   ) {
-                    Box(contentAlignment = Alignment.Center) {
-                      Icon(
-                        painter = painterResource(id = opp.editor.mt6789.R.drawable.ic_launcher_foreground),
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(40.dp),
-                      )
+                    Surface(
+                      color = MaterialTheme.colorScheme.primaryContainer,
+                      shape = CircleShape,
+                      modifier = Modifier.size(44.dp),
+                    ) {
+                      Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                          painter = painterResource(id = R.drawable.ic_launcher_foreground),
+                          contentDescription = null,
+                          tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                          modifier = Modifier.size(40.dp),
+                        )
+                      }
                     }
+                    Text(
+                      text = "OPP Editor",
+                      style = MaterialTheme.typography.titleLarge,
+                      fontWeight = FontWeight.Bold,
+                    )
                   }
-                  Text(
-                    text = "OPP Editor",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                  )
                 }
-              } else {
-                Column {
-                  Text(
-                    text = doc.fileName,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                  )
-                  val subtitle =
-                    when (doc) {
-                      is opp.editor.mt6789.model.OppDocument.CpuMcupmDocument ->
-                        if (doc.modifiedCount > 0) "${doc.modifiedCount} modified" else "3 tables (Little/Big/Bus)"
-                      is opp.editor.mt6789.model.OppDocument.GpuFreqDocument ->
-                        if (doc.modifiedCount > 0) "${doc.modifiedCount} modified" else "${doc.entries.size} entries (freq/volt/VSRAM)"
+                TopBarHeaderState.Flasher -> {
+                  Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                  ) {
+                    Surface(
+                      color = MaterialTheme.colorScheme.primaryContainer,
+                      shape = CircleShape,
+                      modifier = Modifier.size(44.dp),
+                    ) {
+                      Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                          imageVector = Icons.Rounded.FlashOn,
+                          contentDescription = null,
+                          tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                          modifier = Modifier.size(24.dp),
+                        )
+                      }
                     }
-                  Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  )
+                    Text(
+                      text = "Partition Flasher",
+                      style = MaterialTheme.typography.titleLarge,
+                      fontWeight = FontWeight.Bold,
+                    )
+                  }
+                }
+                is TopBarHeaderState.LoadedDoc -> {
+                  val doc = state.doc
+                  Column {
+                    Text(
+                      text = doc.fileName,
+                      style = MaterialTheme.typography.titleMedium,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                    val subtitle =
+                      when (doc) {
+                        is OppDocument.CpuMcupmDocument ->
+                          if (doc.modifiedCount > 0) "${doc.modifiedCount} modified" else "3 tables (Little/Big/Bus)"
+                        is OppDocument.GpuFreqDocument ->
+                          if (doc.modifiedCount > 0) "${doc.modifiedCount} modified" else "${doc.entries.size} entries (freq/volt/VSRAM)"
+                      }
+                    Text(
+                      text = subtitle,
+                      style = MaterialTheme.typography.bodySmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                  }
                 }
               }
             }
           },
           actions = {
             AnimatedVisibility(
-              visible = activeDocument != null,
+              visible = activeDocument != null && uiState.selectedTab != MainTab.FLASHER,
               enter =
                 fadeIn(spring(stiffness = Spring.StiffnessMedium)) +
                   scaleIn(spring(stiffness = Spring.StiffnessMediumLow), initialScale = 0.85f),
@@ -293,8 +346,9 @@ fun MainScreen(
                 IconButton(
                   onClick = {
                     when (uiState.selectedTab) {
-                      TargetFileType.MCUPM_IMG -> onPickCpuFile()
-                      TargetFileType.GPUFREQ_KO -> onPickGpuFile()
+                      MainTab.CPU -> onPickCpuFile()
+                      MainTab.GPU -> onPickGpuFile()
+                      MainTab.FLASHER -> Unit
                     }
                   },
                   modifier = Modifier.testTag("editor_open_file_button"),
@@ -316,10 +370,14 @@ fun MainScreen(
                   Icon(Icons.Rounded.Restore, contentDescription = "Reset")
                 }
                 IconButton(
-                  onClick = onFlash,
+                  onClick = onOpenFlasherShortcut,
                   modifier = Modifier.testTag("editor_flash_button"),
                 ) {
-                  Icon(Icons.Rounded.FlashOn, contentDescription = "Flash partition", tint = MaterialTheme.colorScheme.primary)
+                  Icon(
+                    Icons.Rounded.FlashOn,
+                    contentDescription = "Flash partition",
+                    tint = MaterialTheme.colorScheme.primary,
+                  )
                 }
               }
             }
@@ -370,8 +428,8 @@ fun MainScreen(
                   cameraDistance = 12f * density
                 },
           ) {
-            when (TargetFileType.entries[page]) {
-              TargetFileType.MCUPM_IMG -> {
+            when (MainTab.entries[page]) {
+              MainTab.CPU -> {
                 val cpuDoc = uiState.cpuDocument
                 if (cpuDoc == null) {
                   EmptyTabState(
@@ -397,7 +455,7 @@ fun MainScreen(
                 }
               }
 
-              TargetFileType.GPUFREQ_KO -> {
+              MainTab.GPU -> {
                 val gpuDoc = uiState.gpuDocument
                 if (gpuDoc == null) {
                   EmptyTabState(
@@ -424,6 +482,29 @@ fun MainScreen(
                   )
                 }
               }
+
+              MainTab.FLASHER -> {
+                FlasherTabContent(
+                  deviceInfo = uiState.deviceSlotInfo,
+                  isProbingDevice = uiState.isProbingDevice,
+                  selectedPartition = uiState.flashPartition,
+                  selectedSlotTarget = uiState.flashSlotTarget,
+                  selectedImageName = uiState.flashPickedImageName,
+                  selectedImageSizeBytes = uiState.flashPickedImageSizeBytes,
+                  useEditorCpuDocument = uiState.flashUseEditorCpuDoc,
+                  loadedCpuDoc = uiState.cpuDocument,
+                  isFlashing = uiState.isFlashing,
+                  lastFlashResult = uiState.lastFlashResult,
+                  onProbeDevice = onProbeFlashDevice,
+                  onSelectPartition = onSelectFlashPartition,
+                  onSelectSlotTarget = onSelectFlashSlotTarget,
+                  onPickImageFile = onPickFlashImage,
+                  onUseEditorCpuImage = onUseEditorCpuImageForFlash,
+                  onRequestFlashWithBackup = onRequestFlashWithBackup,
+                  onRequestFlashWithoutBackup = onRequestFlashWithoutBackup,
+                  onRequestManualReboot = onRequestManualReboot,
+                )
+              }
             }
           }
         }
@@ -434,7 +515,8 @@ fun MainScreen(
       pagerState = mainPagerState,
       hasCpuDoc = uiState.cpuDocument != null,
       hasGpuDoc = uiState.gpuDocument != null,
-      showExportAction = activeDocument != null,
+      hasFlashIndicator = uiState.lastFlashResult?.success == true,
+      showExportAction = activeDocument != null && uiState.selectedTab != MainTab.FLASHER,
       onSelectTab = { tab ->
         editingCpuEntryIndex = null
         editingGpuEntryIndex = null
@@ -445,7 +527,7 @@ fun MainScreen(
         Modifier
           .align(Alignment.BottomCenter)
           .navigationBarsPadding()
-          .padding(horizontal = 20.dp, vertical = 14.dp),
+          .padding(horizontal = 10.dp, vertical = 14.dp),
     )
   }
 }
@@ -522,24 +604,26 @@ private fun FloatingBottomBar(
   pagerState: PagerState,
   hasCpuDoc: Boolean,
   hasGpuDoc: Boolean,
+  hasFlashIndicator: Boolean,
   showExportAction: Boolean,
-  onSelectTab: (TargetFileType) -> Unit,
+  onSelectTab: (MainTab) -> Unit,
   onExport: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val scope = rememberCoroutineScope()
-  val slotWidth = 108.dp
+  val slotWidth = 90.dp
   val slotHeight = 48.dp
+  val maxPageIndex = (MainTab.entries.size - 1).toFloat()
 
-  val pageFraction =
-    (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 1f)
-  val clampedFraction = pageFraction.coerceIn(0f, 1f)
-  val cpuWeight = (1f - clampedFraction).coerceIn(0f, 1f)
-  val gpuWeight = clampedFraction.coerceIn(0f, 1f)
+  val clampedFraction =
+    (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, maxPageIndex)
+  val cpuWeight = (1f - abs(clampedFraction - 0f)).coerceIn(0f, 1f)
+  val gpuWeight = (1f - abs(clampedFraction - 1f)).coerceIn(0f, 1f)
+  val flasherWeight = (1f - abs(clampedFraction - 2f)).coerceIn(0f, 1f)
 
   val selectPage: (Int) -> Unit = { targetPage ->
-    val targetType = TargetFileType.entries.getOrNull(targetPage) ?: TargetFileType.MCUPM_IMG
-    onSelectTab(targetType)
+    val targetTab = MainTab.entries.getOrNull(targetPage) ?: MainTab.CPU
+    onSelectTab(targetTab)
     scope.launch {
       pagerState.animateScrollToPage(
         page = targetPage,
@@ -555,7 +639,7 @@ private fun FloatingBottomBar(
   Row(
     modifier = modifier,
     verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(12.dp),
+    horizontalArrangement = Arrangement.spacedBy(10.dp),
   ) {
     Surface(
       color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -594,6 +678,15 @@ private fun FloatingBottomBar(
             hasIndicator = hasGpuDoc,
             testTag = "bottom_tab_gpu",
             onClick = { selectPage(1) },
+            modifier = Modifier.width(slotWidth).height(slotHeight),
+          )
+          FloatingTabPill(
+            label = "Flash",
+            icon = Icons.Rounded.FlashOn,
+            activeWeight = flasherWeight,
+            hasIndicator = hasFlashIndicator,
+            testTag = "bottom_tab_flasher",
+            onClick = { selectPage(2) },
             modifier = Modifier.width(slotWidth).height(slotHeight),
           )
         }
@@ -677,19 +770,20 @@ private fun FloatingTabPill(
   ) {
     Row(
       verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(7.dp),
+      horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
       Icon(
         imageVector = icon,
         contentDescription = null,
         tint = contentColor,
-        modifier = Modifier.size(20.dp),
+        modifier = Modifier.size(18.dp),
       )
       Text(
         text = label,
         style = MaterialTheme.typography.labelLarge,
         fontWeight = if (activeWeight > 0.5f) FontWeight.SemiBold else FontWeight.Medium,
         color = contentColor,
+        maxLines = 1,
       )
       if (hasIndicator) {
         Surface(
@@ -700,7 +794,7 @@ private fun FloatingTabPill(
               MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
             },
           shape = CircleShape,
-          modifier = Modifier.size(6.dp),
+          modifier = Modifier.size(5.dp),
         ) {}
       }
     }

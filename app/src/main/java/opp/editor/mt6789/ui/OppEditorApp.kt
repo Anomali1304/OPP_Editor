@@ -13,6 +13,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import opp.editor.mt6789.model.TargetFileType
 import opp.editor.mt6789.ui.components.ErrorAlertDialog
 import opp.editor.mt6789.ui.components.ExportWarningDialog
+import opp.editor.mt6789.ui.components.FlashConfirmDialog
+import opp.editor.mt6789.ui.components.RebootAfterFlashDialog
 import opp.editor.mt6789.ui.components.ResetConfirmDialog
 import opp.editor.mt6789.ui.screens.MainScreen
 import opp.editor.mt6789.ui.theme.OppEditorTheme
@@ -38,6 +40,13 @@ fun OppEditorApp(
       rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
           viewModel.openDocument(context, uri, TargetFileType.GPUFREQ_KO)
+        }
+      }
+
+    val openFlashImageLauncher =
+      rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+          viewModel.pickFlashImage(context, uri)
         }
       }
 
@@ -74,6 +83,15 @@ fun OppEditorApp(
       onUndo = viewModel::undo,
       onReset = viewModel::requestResetToOriginal,
       onExport = viewModel::requestExport,
+      onOpenFlasherShortcut = viewModel::openFlasherFromActiveEditor,
+      onProbeFlashDevice = viewModel::probeFlashDevice,
+      onSelectFlashPartition = viewModel::setFlashPartition,
+      onSelectFlashSlotTarget = viewModel::setFlashSlotTarget,
+      onPickFlashImage = { openFlashImageLauncher.launch(arrayOf("*/*")) },
+      onUseEditorCpuImageForFlash = viewModel::useEditorCpuImageForFlash,
+      onRequestFlashWithBackup = { viewModel.requestFlashConfirm(withBackup = true) },
+      onRequestFlashWithoutBackup = { viewModel.requestFlashConfirm(withBackup = false) },
+      onRequestManualReboot = viewModel::requestManualRebootDialog,
     )
 
     val activeDoc = uiState.document
@@ -96,6 +114,27 @@ fun OppEditorApp(
         modifiedCount = activeDoc.modifiedCount,
         onConfirm = viewModel::confirmResetToOriginal,
         onDismiss = viewModel::dismissResetDialog,
+      )
+    }
+
+    if (uiState.showFlashConfirmDialog) {
+      FlashConfirmDialog(
+        partition = uiState.flashPartition,
+        slotTarget = uiState.flashSlotTarget,
+        activeSlotDisplay = uiState.deviceSlotInfo.activeSlotDisplay,
+        sourceName = uiState.activeFlashSourceName ?: "${uiState.flashPartition.partitionName}.img",
+        backupEnabled = uiState.pendingFlashWithBackup,
+        onConfirm = { viewModel.executeFlash(context) },
+        onDismiss = viewModel::dismissFlashConfirmDialog,
+      )
+    }
+
+    val flashResult = uiState.lastFlashResult
+    if (uiState.showRebootAfterFlashDialog && flashResult != null && flashResult.success) {
+      RebootAfterFlashDialog(
+        result = flashResult,
+        onRebootNow = viewModel::rebootDeviceNow,
+        onLater = viewModel::dismissRebootAfterFlashDialog,
       )
     }
 

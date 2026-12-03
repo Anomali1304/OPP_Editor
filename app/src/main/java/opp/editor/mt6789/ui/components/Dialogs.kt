@@ -1,170 +1,411 @@
+package opp.editor.mt6789.ui.components
 
-
-import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FlashOn
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.RadioButton
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.semantics.Role
+import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import opp.editor.mt6789.data.FlashExecutionResult
+import opp.editor.mt6789.model.FlashPartition
+import opp.editor.mt6789.model.FlashSlotTarget
 import opp.editor.mt6789.model.TargetFileType
+import opp.editor.mt6789.viewmodel.ErrorBannerState
 
 @Composable
-fun FlashDialog(
+fun ExportWarningDialog(
+  suggestedFilename: String,
   targetType: TargetFileType,
-  selectedSlot: String,
-  backupEnabled: Boolean,
+  modifiedRows: Int,
   warnings: List<String> = emptyList(),
-  onSlotChange: (String) -> Unit,
-  onBackupChange: (Boolean) -> Unit,
-  onFlashConfirm: (Boolean) -> Unit,
+  onConfirm: () -> Unit,
   onDismiss: () -> Unit,
 ) {
-  val isMcupm = targetType == TargetFileType.MCUPM_IMG
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    icon = {
+      Icon(
+        imageVector = Icons.Rounded.WarningAmber,
+        contentDescription = "Warning",
+        tint = MaterialTheme.colorScheme.error,
+        modifier = Modifier.size(30.dp),
+      )
+    },
+    title = { Text("Back up before flashing") },
+    text = {
+      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+          text =
+            "Back up your partitions before flashing. Wrong frequency or voltage values can cause a bootloop.",
+          style = MaterialTheme.typography.bodyMedium,
+        )
+        Surface(
+          color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
+          shape = MaterialTheme.shapes.small,
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+          ) {
+            Text(
+              text = "Checksums & signatures are unverified",
+              style = MaterialTheme.typography.titleSmall,
+              color = MaterialTheme.colorScheme.onErrorContainer,
+            )
+            Text(
+              text =
+                "Saves a new '$suggestedFilename' copy with $modifiedRows edited row(s). Only changed fields are patched; file size stays identical.",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onErrorContainer,
+            )
+            if (targetType == TargetFileType.GPUFREQ_KO) {
+              Text(
+                text =
+                  "Related tables (segment/mcl50/avs/aging/limit) may override g_default_gpu at init, and DTB regulator limits can still reject high voltages.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+              )
+            }
+          }
+        }
+        if (warnings.isNotEmpty()) {
+          Surface(
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            shape = MaterialTheme.shapes.small,
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Column(
+              modifier = Modifier.padding(12.dp),
+              verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+              Text(
+                text = "Active warnings (${warnings.size})",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+              )
+              warnings.take(5).forEach { w ->
+                Text(
+                  text = "• $w",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+              }
+              if (warnings.size > 5) {
+                Text(
+                  text = "+${warnings.size - 5} more warning(s)",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+              }
+            }
+          }
+        }
+      }
+    },
+    confirmButton = {
+      Button(
+        onClick = onConfirm,
+        colors =
+          ButtonDefaults.buttonColors(
+            containerColor = MaterialTheme.colorScheme.error,
+            contentColor = MaterialTheme.colorScheme.onError,
+          ),
+        modifier = Modifier.testTag("confirm_export_warning_button"),
+      ) {
+        Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        Text("Export")
+      }
+    },
+    dismissButton = {
+      TextButton(
+        onClick = onDismiss,
+        modifier = Modifier.testTag("cancel_export_warning_button"),
+      ) {
+        Text("Cancel")
+      }
+    },
+  )
+}
+
+@Composable
+fun FlashConfirmDialog(
+  partition: FlashPartition,
+  slotTarget: FlashSlotTarget,
+  activeSlotDisplay: String,
+  sourceName: String,
+  backupEnabled: Boolean,
+  onConfirm: () -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val slotSummary =
+    when (slotTarget) {
+      FlashSlotTarget.ACTIVE_ONLY -> "Active Slot ($activeSlotDisplay)"
+      FlashSlotTarget.BOTH_SLOTS -> "Both Slots (Slot A & B)"
+    }
 
   AlertDialog(
     onDismissRequest = onDismiss,
     icon = {
       Icon(
         imageVector = Icons.Rounded.FlashOn,
-        contentDescription = "Flash",
-        tint = MaterialTheme.colorScheme.primary,
+        contentDescription = "Flash Confirmation",
+        tint = MaterialTheme.colorScheme.error,
         modifier = Modifier.size(30.dp),
       )
     },
-    title = { Text(if (isMcupm) "Flash MCUPM Partition" else "Flash vendor_dlkm Module") },
+    title = { Text("Confirm Flash ${partition.displayName}") },
     text = {
-      Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
-          text = if (isMcupm)
-            "Select target slot for mcupm partition. Slot A/B flashing is fully supported."
-          else
-            "vendor_dlkm module can only be flashed on currently active slot for safety.",
+          text = "This image will be written directly to the device partition using root access:",
           style = MaterialTheme.typography.bodyMedium,
         )
-
-        // Slot selection
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-          Text(
-            text = "Target Slot",
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.primary,
-          )
-          if (isMcupm) {
-            Row(
-              modifier = Modifier
-                .fillMaxWidth()
-                .toggleable(value = selectedSlot == "both", role = Role.RadioButton) { onSlotChange("both") }
-                .padding(vertical = 4.dp),
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              RadioButton(selected = selectedSlot == "both", onClick = { onSlotChange("both") })
-              Spacer(Modifier.width(8.dp))
-              Text("Both Slots (A & B)", style = MaterialTheme.typography.bodyMedium)
-            }
-          }
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .toggleable(value = selectedSlot == "current", role = Role.RadioButton) { onSlotChange("current") }
-              .padding(vertical = 4.dp),
-              verticalAlignment = Alignment.CenterVertically,
-          ) {
-            RadioButton(selected = selectedSlot == "current", onClick = { onSlotChange("current") })
-            Spacer(Modifier.width(8.dp))
-            Text("Active Slot Only", style = MaterialTheme.typography.bodyMedium)
-          }
-          if (isMcupm) {
-            Row(
-              modifier = Modifier
-                .fillMaxWidth()
-                .toggleable(value = selectedSlot == "a", role = Role.RadioButton) { onSlotChange("a") }
-                .padding(vertical = 4.dp),
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              RadioButton(selected = selectedSlot == "a", onClick = { onSlotChange("a") })
-              Spacer(Modifier.width(8.dp))
-              Text("Slot A Only", style = MaterialTheme.typography.bodyMedium)
-            }
-            Row(
-              modifier = Modifier
-                .fillMaxWidth()
-                .toggleable(value = selectedSlot == "b", role = Role.RadioButton) { onSlotChange("b") }
-                .padding(vertical = 4.dp),
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              RadioButton(selected = selectedSlot == "b", onClick = { onSlotChange("b") })
-              Spacer(Modifier.width(8.dp))
-              Text("Slot B Only", style = MaterialTheme.typography.bodyMedium)
-            }
-          }
-        }
-
-        // Backup option
         Surface(
           color = MaterialTheme.colorScheme.surfaceContainerHighest,
           shape = MaterialTheme.shapes.small,
           modifier = Modifier.fillMaxWidth(),
         ) {
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .toggleable(value = backupEnabled, role = Role.Checkbox) { onBackupChange(it) }
-              .padding(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
+          Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
           ) {
-            Checkbox(checked = backupEnabled, onCheckedChange = null)
-            Spacer(Modifier.width(10.dp))
-            Column {
-              Text("Create backup before flashing", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-              Text("Saves stock partition copy to internal storage", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+            Text(
+              text = "Partition: ${partition.partitionName}",
+              style = MaterialTheme.typography.bodySmall,
+              fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+              text = "Source: $sourceName",
+              style = MaterialTheme.typography.bodySmall,
+            )
+            Text(
+              text = "Target: $slotSummary",
+              style = MaterialTheme.typography.bodySmall,
+            )
+            Text(
+              text =
+                if (backupEnabled) {
+                  "Backup: Enabled (saved before flashing)"
+                } else {
+                  "Backup: Disabled (flash without backup)"
+                },
+              style = MaterialTheme.typography.bodySmall,
+            )
           }
         }
-
-        if (warnings.isNotEmpty()) {
+        Surface(
+          color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
+          shape = MaterialTheme.shapes.small,
+          modifier = Modifier.fillMaxWidth(),
+        ) {
           Text(
-            text = "⚠️ ${warnings.size} validation warning(s) detected. Flashing with extreme values may cause bootloops.",
+            text = "Make sure this image matches your MT6789 device. Flashing an incompatible image may cause a bootloop.",
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.error,
+            color = MaterialTheme.colorScheme.onErrorContainer,
+            modifier = Modifier.padding(10.dp),
           )
         }
       }
     },
     confirmButton = {
-      Column(verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.End) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          Button(
-            onClick = { onFlashConfirm(false) },
-            colors = ButtonDefaults.buttonColors(
-              containerColor = MaterialTheme.colorScheme.secondaryContainer,
-              contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-            ),
-          ) {
-            Icon(Icons.Rounded.FlashOn, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("Flash (No Reboot)")
-          }
-          Button(
-            onClick = { onFlashConfirm(true) },
-            colors = ButtonDefaults.buttonColors(
-              containerColor = MaterialTheme.colorScheme.primary,
-              contentColor = MaterialTheme.colorScheme.onPrimary,
-            ),
-          ) {
-            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("Flash & Reboot")
-          }
-        }
+      Button(
+        onClick = onConfirm,
+        colors =
+          ButtonDefaults.buttonColors(
+            containerColor = MaterialTheme.colorScheme.error,
+            contentColor = MaterialTheme.colorScheme.onError,
+          ),
+        modifier = Modifier.testTag("confirm_flash_execute_button"),
+      ) {
+        Icon(Icons.Rounded.FlashOn, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
+        Text("Start Flash")
       }
     },
     dismissButton = {
-      TextButton(onClick = onDismiss) {
+      TextButton(
+        onClick = onDismiss,
+        modifier = Modifier.testTag("cancel_flash_execute_button"),
+      ) {
         Text("Cancel")
+      }
+    },
+  )
+}
+
+@Composable
+fun RebootAfterFlashDialog(
+  result: FlashExecutionResult,
+  onRebootNow: () -> Unit,
+  onLater: () -> Unit,
+) {
+  AlertDialog(
+    onDismissRequest = onLater,
+    icon = {
+      Icon(
+        imageVector = Icons.Rounded.CheckCircle,
+        contentDescription = "Flash Complete",
+        tint = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.size(32.dp),
+      )
+    },
+    title = { Text("Flash Complete") },
+    text = {
+      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+          text =
+            "Partition ${result.partition.partitionName} was flashed to ${result.flashedSlots.joinToString(", ")}.",
+          style = MaterialTheme.typography.bodyMedium,
+        )
+        if (result.backupFiles.isNotEmpty()) {
+          Surface(
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            shape = MaterialTheme.shapes.small,
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Column(
+              modifier = Modifier.padding(10.dp),
+              verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+              Text(
+                text = "Saved backups:",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                fontWeight = FontWeight.SemiBold,
+              )
+              result.backupFiles.forEach { path ->
+                Text(
+                  text = "• $path",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+              }
+            }
+          }
+        }
+        Text(
+          text = "Would you like to reboot your device now to apply the changes, or later?",
+          style = MaterialTheme.typography.bodyMedium,
+          fontWeight = FontWeight.Medium,
+        )
+      }
+    },
+    confirmButton = {
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(
+          onClick = onLater,
+          modifier = Modifier.testTag("flash_reboot_later_button"),
+        ) {
+          Text("Later")
+        }
+        Button(
+          onClick = onRebootNow,
+          modifier = Modifier.testTag("flash_reboot_now_button"),
+        ) {
+          Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+          Spacer(Modifier.width(6.dp))
+          Text("Reboot Now")
+        }
+      }
+    },
+  )
+}
+
+@Composable
+fun ResetConfirmDialog(
+  modifiedCount: Int,
+  onConfirm: () -> Unit,
+  onDismiss: () -> Unit,
+) {
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    icon = {
+      Icon(
+        imageVector = Icons.Rounded.Restore,
+        contentDescription = "Reset",
+        tint = MaterialTheme.colorScheme.primary,
+      )
+    },
+    title = { Text("Reset to original?") },
+    text = {
+      Text(
+        "Restore all $modifiedCount edited row(s) back to the original file values.",
+        style = MaterialTheme.typography.bodyMedium,
+      )
+    },
+    confirmButton = {
+      Button(
+        onClick = onConfirm,
+        modifier = Modifier.testTag("confirm_reset_button"),
+      ) {
+        Text("Reset")
+      }
+    },
+    dismissButton = {
+      TextButton(
+        onClick = onDismiss,
+        modifier = Modifier.testTag("cancel_reset_button"),
+      ) {
+        Text("Cancel")
+      }
+    },
+  )
+}
+
+@Composable
+fun ErrorAlertDialog(
+  error: ErrorBannerState,
+  onDismiss: () -> Unit,
+) {
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    icon = {
+      Icon(
+        imageVector = Icons.Rounded.ErrorOutline,
+        contentDescription = "Error",
+        tint = MaterialTheme.colorScheme.error,
+        modifier = Modifier.size(30.dp),
+      )
+    },
+    title = { Text(error.title) },
+    text = {
+      Text(
+        text = error.detail,
+        style = MaterialTheme.typography.bodyMedium,
+      )
+    },
+    confirmButton = {
+      Button(
+        onClick = onDismiss,
+        modifier = Modifier.testTag("dismiss_error_button"),
+      ) {
+        Text("OK")
       }
     },
   )

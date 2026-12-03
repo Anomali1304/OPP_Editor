@@ -4,13 +4,19 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import opp.editor.mt6789.binary.McupmCodec
 import opp.editor.mt6789.binary.McupmParser
+import opp.editor.mt6789.data.DeviceSlotInfo
+import opp.editor.mt6789.data.RootFlasher
 import opp.editor.mt6789.model.CpuCluster
+import opp.editor.mt6789.model.FlashPartition
+import opp.editor.mt6789.model.FlashSlotTarget
 import opp.editor.mt6789.model.OppDocument
 import opp.editor.mt6789.model.ParseResult
 import opp.editor.mt6789.viewmodel.OppEditorViewModel
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class OppEditorViewModelTest {
@@ -68,6 +74,89 @@ class OppEditorViewModelTest {
     assertEquals(1540, busAnchor.freqMhz)
     assertEquals(100000, busAnchor.volt)
     assertEquals(0, busAnchor.posdiv)
+  }
+
+  @Test
+  fun `flasher enforces mcupm dual-slot vs vendor_dlkm active-slot-only and rejects vendor`() {
+    val vm = OppEditorViewModel()
+    vm.setFlashPartition(FlashPartition.MCUPM)
+    vm.setFlashSlotTarget(FlashSlotTarget.BOTH_SLOTS)
+    assertEquals(FlashSlotTarget.BOTH_SLOTS, vm.uiState.value.flashSlotTarget)
+
+    // Switching to vendor_dlkm forces ACTIVE_ONLY and disallows BOTH_SLOTS
+    vm.setFlashPartition(FlashPartition.VENDOR_DLKM)
+    assertEquals(FlashSlotTarget.ACTIVE_ONLY, vm.uiState.value.flashSlotTarget)
+    vm.setFlashSlotTarget(FlashSlotTarget.BOTH_SLOTS)
+    assertEquals(FlashSlotTarget.ACTIVE_ONLY, vm.uiState.value.flashSlotTarget)
+
+    // Requesting flash with/without backup records the chosen mode cleanly
+    vm.loadParsedDocument(
+      (McupmParser.parse("mcupm.img", buildStockMcupm()) as ParseResult.Success).document,
+    )
+    vm.setFlashPartition(FlashPartition.MCUPM)
+    vm.requestFlashConfirm(withBackup = false)
+    assertFalse(vm.uiState.value.pendingFlashWithBackup)
+    assertTrue(vm.uiState.value.showFlashConfirmDialog)
+    vm.dismissFlashConfirmDialog()
+    vm.requestFlashConfirm(withBackup = true)
+    assertTrue(vm.uiState.value.pendingFlashWithBackup)
+    assertTrue(vm.uiState.value.showFlashConfirmDialog)
+    vm.dismissFlashConfirmDialog()
+
+    // Switching to vendor_dlkm without an image triggers English error dialog
+    vm.setFlashPartition(FlashPartition.VENDOR_DLKM)
+    vm.requestFlashConfirm(withBackup = false)
+    assertEquals("No image selected", vm.uiState.value.errorDialog?.title)
+    vm.dismissErrorDialog()
+
+    // Vendor image is rejected while mcupm and vendor_dlkm images are accepted
+    assertNotNull(FlashPartition.validateImageFilename("vendor.img", FlashPartition.VENDOR_DLKM))
+    assertNotNull(FlashPartition.validateImageFilename("vendor_a.img", FlashPartition.MCUPM))
+    assertNull(FlashPartition.validateImageFilename("vendor_dlkm.img", FlashPartition.VENDOR_DLKM))
+    assertNull(FlashPartition.validateImageFilename("mcupm.img", FlashPartition.MCUPM))
+
+    val deviceInfo =
+      DeviceSlotInfo(
+        isRootAvailable = true,
+        isAbDevice = true,
+        activeSlotSuffix = "_a",
+        mcupmActivePath = "/dev/block/by-name/mcupm_a",
+        mcupmSlotAPath = "/dev/block/by-name/mcupm_a",
+        mcupmSlotBPath = "/dev/block/by-name/mcupm_b",
+        vendorDlkmActivePath = "/dev/block/mapper/vendor_dlkm_a",
+      )
+
+    val mcupmBoth =
+      RootFlasher.resolveTargetBlockSpecs(
+        FlashPartition.MCUPM,
+        FlashSlotTarget.BOTH_SLOTS,
+        deviceInfo,
+      ).getOrThrow()
+    assertEquals(listOf("mcupm_a", "mcupm_b"), mcupmBoth.map { it.partitionNodeName })
+
+    val mcupmActive =
+      RootFlasher.resolveTargetBlockSpecs(
+        FlashPartition.MCUPM,
+        FlashSlotTarget.ACTIVE_ONLY,
+        deviceInfo,
+      ).getOrThrow()
+    assertEquals(listOf("mcupm_a"), mcupmActive.map { it.partitionNodeName })
+
+    val vdlkmActive =
+      RootFlasher.resolveTargetBlockSpecs(
+        FlashPartition.VENDOR_DLKM,
+        FlashSlotTarget.ACTIVE_ONLY,
+        deviceInfo,
+      ).getOrThrow()
+    assertEquals(listOf("vendor_dlkm_a"), vdlkmActive.map { it.partitionNodeName })
+
+    val vdlkmBoth =
+      RootFlasher.resolveTargetBlockSpecs(
+        FlashPartition.VENDOR_DLKM,
+        FlashSlotTarget.BOTH_SLOTS,
+        deviceInfo,
+      )
+    assertTrue(vdlkmBoth.isFailure)
   }
 
   private fun buildStockMcupm(): ByteArray {

@@ -148,3 +148,60 @@ sealed interface ParseResult {
   data class Success(val document: OppDocument) : ParseResult
   data class Error(val title: String, val detail: String) : ParseResult
 }
+
+enum class MainTab(val label: String) {
+  CPU("CPU"),
+  GPU("GPU"),
+  FLASHER("Flasher"),
+}
+
+enum class FlashPartition(
+  val partitionName: String,
+  val displayName: String,
+  val supportsBothSlots: Boolean,
+  val slotPolicyNote: String,
+) {
+  MCUPM(
+    partitionName = "mcupm",
+    displayName = "mcupm",
+    supportsBothSlots = true,
+    slotPolicyNote = "Supports active slot or both slots (A & B)",
+  ),
+  VENDOR_DLKM(
+    partitionName = "vendor_dlkm",
+    displayName = "vendor_dlkm",
+    supportsBothSlots = false,
+    slotPolicyNote = "Active slot only",
+  );
+
+  companion object {
+    fun validateImageFilename(fileName: String, targetPartition: FlashPartition): String? {
+      val lower = fileName.lowercase()
+      val isRawVendor =
+        (lower == "vendor.img" ||
+          lower.startsWith("vendor.") ||
+          lower.startsWith("vendor_") ||
+          lower.contains("/vendor.img") ||
+          lower.contains("vendor_a") ||
+          lower.contains("vendor_b") ||
+          lower.contains("vendor_boot")) &&
+          !lower.contains("vendor_dlkm")
+      if (isRawVendor) {
+        return "The 'vendor' partition is not supported. Only mcupm and vendor_dlkm are supported."
+      }
+      if (targetPartition == VENDOR_DLKM && lower.contains("mcupm")) {
+        return "File '$fileName' looks like an mcupm image, not vendor_dlkm."
+      }
+      if (targetPartition == MCUPM && lower.contains("vendor_dlkm")) {
+        return "File '$fileName' looks like a vendor_dlkm image, not mcupm."
+      }
+      return null
+    }
+  }
+}
+
+enum class FlashSlotTarget(val label: String) {
+  ACTIVE_ONLY("Active slot"),
+  BOTH_SLOTS("Both slots (Slot A & B)"),
+}
+
