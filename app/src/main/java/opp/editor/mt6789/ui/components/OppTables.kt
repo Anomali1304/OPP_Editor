@@ -161,7 +161,7 @@ fun CpuOppTabContent(
         val tabListState = rememberLazyListState()
         LazyColumn(
           state = tabListState,
-          contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
+          contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 108.dp),
           verticalArrangement = Arrangement.spacedBy(8.dp),
           modifier = Modifier.fillMaxSize(),
         ) {
@@ -175,7 +175,6 @@ fun CpuOppTabContent(
 
           item(key = "cpu_bulk_offset_${currentTable.cluster.name}") {
             QuickVoltageOffsetBar(
-              title = "All ${currentTable.cluster.shortTitle} Voltages",
               onOffsetMv = { deltaMv -> onApplyBulkCpuVoltOffset(currentTable.cluster, deltaMv) },
             )
           }
@@ -252,7 +251,7 @@ fun GpuOppTabContent(
   Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
     LazyColumn(
       state = listState,
-      contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
+      contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 108.dp),
       verticalArrangement = Arrangement.spacedBy(8.dp),
       modifier = Modifier.widthIn(max = 720.dp).fillMaxSize(),
     ) {
@@ -265,7 +264,6 @@ fun GpuOppTabContent(
 
       item(key = "gpu_bulk_offset") {
         QuickVoltageOffsetBar(
-          title = "All GPU Voltages",
           onOffsetMv = onApplyBulkGpuVoltOffset,
         )
       }
@@ -331,52 +329,31 @@ fun GpuOppTabContent(
 
 @Composable
 private fun QuickVoltageOffsetBar(
-  title: String,
   onOffsetMv: (Int) -> Unit,
 ) {
-  Surface(
-    color = MaterialTheme.colorScheme.surfaceContainer,
-    shape = RoundedCornerShape(16.dp),
-    modifier = Modifier.fillMaxWidth(),
+  Row(
+    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(6.dp),
   ) {
-    Column(
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-      verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
+    Text(
+      text = "All mV",
+      style = MaterialTheme.typography.labelMedium,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+      maxLines = 1,
+    )
+    listOf(-25, -10, 10, 25).forEach { deltaMv ->
+      val label = if (deltaMv > 0) "+$deltaMv" else "$deltaMv"
+      FilledTonalButton(
+        onClick = { onOffsetMv(deltaMv) },
+        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+        modifier =
+          Modifier
+            .weight(1f)
+            .heightIn(min = 48.dp)
+            .testTag("bulk_offset_${deltaMv}"),
       ) {
-        Text(
-          text = title,
-          style = MaterialTheme.typography.labelLarge,
-          fontWeight = FontWeight.SemiBold,
-        )
-        Text(
-          text = "Bulk step (mV)",
-          style = MaterialTheme.typography.labelSmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-      }
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
-        listOf(-25, -10, 10, 25).forEach { deltaMv ->
-          val label = if (deltaMv > 0) "+$deltaMv" else "$deltaMv"
-          FilledTonalButton(
-            onClick = { onOffsetMv(deltaMv) },
-            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-            modifier =
-              Modifier
-                .weight(1f)
-                .heightIn(min = 42.dp)
-                .testTag("bulk_offset_${deltaMv}"),
-          ) {
-            Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
-          }
-        }
+        Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
       }
     }
   }

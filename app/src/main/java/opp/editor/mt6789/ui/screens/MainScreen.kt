@@ -6,9 +6,12 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -18,12 +21,16 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -40,19 +47,15 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Save
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
@@ -74,8 +77,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
@@ -83,8 +88,12 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -236,10 +245,9 @@ fun MainScreen(
               selected = selected,
               onClick = { navigateToTab(tab) },
               icon = {
-                TabIconWithBadge(
-                  tab = tab,
-                  selected = selected,
-                  hasDot = tabHasBadge(tab, uiState),
+                Icon(
+                  imageVector = tabIcon(tab, selected),
+                  contentDescription = null,
                 )
               },
               label = { Text(tabLabel(tab), maxLines = 1) },
@@ -249,334 +257,477 @@ fun MainScreen(
         }
       }
 
-      Scaffold(
-        modifier =
-          Modifier
-            .weight(1f)
-            .fillMaxHeight()
-            .graphicsLayer {
-              if (backProgress > 0f) {
-                val edgeSign = if (backSwipeEdge == BackEventCompat.EDGE_LEFT) 1f else -1f
-                translationX = edgeSign * backProgress * 18.dp.toPx()
-                alpha = 1f - (backProgress * 0.12f)
+      Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+        Scaffold(
+          modifier =
+            Modifier
+              .fillMaxSize()
+              .graphicsLayer {
+                if (backProgress > 0f) {
+                  val edgeSign = if (backSwipeEdge == BackEventCompat.EDGE_LEFT) 1f else -1f
+                  translationX = edgeSign * backProgress * 18.dp.toPx()
+                  alpha = 1f - (backProgress * 0.12f)
+                }
               }
-            }
-            .nestedScroll(scrollBehavior.nestedScrollConnection),
-        topBar = {
-          TopAppBar(
-            title = {
-              AnimatedContent(
-                targetState = headerState,
-                transitionSpec = {
-                  fadeIn(tween(durationMillis = 150)) togetherWith fadeOut(tween(durationMillis = 120))
-                },
-                label = "topBarTitleTransition",
-              ) { state ->
-                when (state) {
-                  TopBarHeaderState.DefaultApp -> {
-                    Row(
-                      verticalAlignment = Alignment.CenterVertically,
-                      horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                      Surface(
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        shape = CircleShape,
-                        modifier = Modifier.size(40.dp),
+              .nestedScroll(scrollBehavior.nestedScrollConnection),
+          topBar = {
+            TopAppBar(
+              title = {
+                AnimatedContent(
+                  targetState = headerState,
+                  transitionSpec = {
+                    fadeIn(tween(durationMillis = 150)) togetherWith fadeOut(tween(durationMillis = 120))
+                  },
+                  label = "topBarTitleTransition",
+                ) { state ->
+                  when (state) {
+                    TopBarHeaderState.DefaultApp -> {
+                      Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                       ) {
-                        Box(contentAlignment = Alignment.Center) {
-                          Icon(
-                            painter = painterResource(id = R.drawable.ic_launcher_foreground),
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.size(36.dp),
-                          )
-                        }
-                      }
-                      Text(
-                        text = stringResource(R.string.app_name),
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                      )
-                    }
-                  }
-                  TopBarHeaderState.Flasher -> {
-                    Row(
-                      verticalAlignment = Alignment.CenterVertically,
-                      horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                      Surface(
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        shape = CircleShape,
-                        modifier = Modifier.size(40.dp),
-                      ) {
-                        Box(contentAlignment = Alignment.Center) {
-                          Icon(
-                            imageVector = Icons.Rounded.FlashOn,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.size(22.dp),
-                          )
-                        }
-                      }
-                      Text(
-                        text = "Partition Flasher",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                      )
-                    }
-                  }
-                  is TopBarHeaderState.LoadedDoc -> {
-                    val doc = state.doc
-                    Column {
-                      Text(
-                        text = doc.fileName,
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                      )
-                      val subtitle =
-                        when (doc) {
-                          is OppDocument.CpuMcupmDocument -> {
-                            val mod = doc.visibleModifiedCount
-                            if (mod > 0) "$mod edited" else "Little · Big · Bus"
+                        Surface(
+                          color = MaterialTheme.colorScheme.primaryContainer,
+                          shape = CircleShape,
+                          modifier = Modifier.size(40.dp),
+                        ) {
+                          Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                              painter = painterResource(id = R.drawable.ic_launcher_foreground),
+                              contentDescription = null,
+                              tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                              modifier = Modifier.size(36.dp),
+                            )
                           }
-                          is OppDocument.GpuFreqDocument ->
-                            if (doc.modifiedCount > 0) "${doc.modifiedCount} edited" else "${doc.entries.size} levels (MHz / mV)"
                         }
-                      Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        Text(
+                          text = stringResource(R.string.app_name),
+                          style = MaterialTheme.typography.titleLarge,
+                          fontWeight = FontWeight.Bold,
+                        )
+                      }
+                    }
+                    TopBarHeaderState.Flasher -> {
+                      Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                      ) {
+                        Surface(
+                          color = MaterialTheme.colorScheme.primaryContainer,
+                          shape = CircleShape,
+                          modifier = Modifier.size(40.dp),
+                        ) {
+                          Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                              imageVector = Icons.Rounded.FlashOn,
+                              contentDescription = null,
+                              tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                              modifier = Modifier.size(22.dp),
+                            )
+                          }
+                        }
+                        Text(
+                          text = "Partition Flasher",
+                          style = MaterialTheme.typography.titleLarge,
+                          fontWeight = FontWeight.Bold,
+                        )
+                      }
+                    }
+                    is TopBarHeaderState.LoadedDoc -> {
+                      val doc = state.doc
+                      Column {
+                        Text(
+                          text = doc.fileName,
+                          style = MaterialTheme.typography.titleMedium,
+                          maxLines = 1,
+                          overflow = TextOverflow.Ellipsis,
+                        )
+                        val subtitle =
+                          when (doc) {
+                            is OppDocument.CpuMcupmDocument -> {
+                              val mod = doc.visibleModifiedCount
+                              if (mod > 0) "$mod edited" else "Little · Big · Bus"
+                            }
+                            is OppDocument.GpuFreqDocument ->
+                              if (doc.modifiedCount > 0) "${doc.modifiedCount} edited" else "${doc.entries.size} levels (MHz / mV)"
+                          }
+                        Text(
+                          text = subtitle,
+                          style = MaterialTheme.typography.bodySmall,
+                          color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                      }
+                    }
+                  }
+                }
+              },
+              actions = {
+                androidx.compose.animation.AnimatedVisibility(
+                  visible = activeDocument != null && uiState.selectedTab != MainTab.FLASHER,
+                  enter = fadeIn(tween(durationMillis = 150)),
+                  exit = fadeOut(tween(durationMillis = 120)),
+                ) {
+                  Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                      onClick = {
+                        when (uiState.selectedTab) {
+                          MainTab.CPU -> onPickCpuFile()
+                          MainTab.GPU -> onPickGpuFile()
+                          MainTab.HOME, MainTab.FLASHER -> Unit
+                        }
+                      },
+                      modifier = Modifier.testTag("editor_open_file_button"),
+                    ) {
+                      Icon(Icons.Rounded.FolderOpen, contentDescription = "Open file")
+                    }
+                    IconButton(
+                      onClick = onUndo,
+                      enabled = uiState.undoStackSize > 0,
+                      modifier = Modifier.testTag("editor_undo_button"),
+                    ) {
+                      Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = "Undo")
+                    }
+                    IconButton(
+                      onClick = onReset,
+                      enabled = (activeDocument?.modifiedCount ?: 0) > 0,
+                      modifier = Modifier.testTag("editor_reset_button"),
+                    ) {
+                      Icon(Icons.Rounded.Restore, contentDescription = "Reset")
+                    }
+                    IconButton(
+                      onClick = onOpenFlasherShortcut,
+                      modifier = Modifier.testTag("editor_flash_button"),
+                    ) {
+                      Icon(
+                        Icons.Rounded.FlashOn,
+                        contentDescription = "Flash partition",
+                        tint = MaterialTheme.colorScheme.primary,
                       )
                     }
                   }
                 }
-              }
-            },
-            actions = {
-              AnimatedVisibility(
-                visible = activeDocument != null && uiState.selectedTab != MainTab.FLASHER,
+              },
+              colors =
+                TopAppBarDefaults.topAppBarColors(
+                  containerColor = MaterialTheme.colorScheme.surface,
+                  scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                ),
+              scrollBehavior = scrollBehavior,
+            )
+          },
+          floatingActionButton = {
+            if (useNavigationRail) {
+              androidx.compose.animation.AnimatedVisibility(
+                visible = showExportFab,
                 enter = fadeIn(tween(durationMillis = 150)),
                 exit = fadeOut(tween(durationMillis = 120)),
               ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                  IconButton(
-                    onClick = {
-                      when (uiState.selectedTab) {
-                        MainTab.CPU -> onPickCpuFile()
-                        MainTab.GPU -> onPickGpuFile()
-                        MainTab.HOME, MainTab.FLASHER -> Unit
-                      }
-                    },
-                    modifier = Modifier.testTag("editor_open_file_button"),
-                  ) {
-                    Icon(Icons.Rounded.FolderOpen, contentDescription = "Open file")
-                  }
-                  IconButton(
-                    onClick = onUndo,
-                    enabled = uiState.undoStackSize > 0,
-                    modifier = Modifier.testTag("editor_undo_button"),
-                  ) {
-                    Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = "Undo")
-                  }
-                  IconButton(
-                    onClick = onReset,
-                    enabled = (activeDocument?.modifiedCount ?: 0) > 0,
-                    modifier = Modifier.testTag("editor_reset_button"),
-                  ) {
-                    Icon(Icons.Rounded.Restore, contentDescription = "Reset")
-                  }
-                  IconButton(
-                    onClick = onOpenFlasherShortcut,
-                    modifier = Modifier.testTag("editor_flash_button"),
-                  ) {
-                    Icon(
-                      Icons.Rounded.FlashOn,
-                      contentDescription = "Flash partition",
-                      tint = MaterialTheme.colorScheme.primary,
-                    )
-                  }
+                FloatingActionButton(
+                  onClick = onExport,
+                  containerColor = MaterialTheme.colorScheme.primaryContainer,
+                  contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                  modifier = Modifier.testTag("editor_export_fab"),
+                ) {
+                  Icon(Icons.Rounded.Save, contentDescription = stringResource(R.string.action_export))
                 }
-              }
-            },
-            colors =
-              TopAppBarDefaults.topAppBarColors(
-                containerColor = MaterialTheme.colorScheme.surface,
-                scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-              ),
-            scrollBehavior = scrollBehavior,
-          )
-        },
-        bottomBar = {
-          if (!useNavigationRail) {
-            NavigationBar(
-              containerColor = MaterialTheme.colorScheme.surfaceContainer,
-            ) {
-              MainTab.entries.forEach { tab ->
-                val selected = uiState.selectedTab == tab
-                NavigationBarItem(
-                  selected = selected,
-                  onClick = { navigateToTab(tab) },
-                  icon = {
-                    TabIconWithBadge(
-                      tab = tab,
-                      selected = selected,
-                      hasDot = tabHasBadge(tab, uiState),
-                    )
-                  },
-                  label = { Text(tabLabel(tab), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                  modifier = Modifier.testTag("bottom_tab_${tab.name.lowercase()}"),
-                )
               }
             }
-          }
-        },
-        floatingActionButton = {
-          AnimatedVisibility(
-            visible = showExportFab,
-            enter = fadeIn(tween(durationMillis = 150)),
-            exit = fadeOut(tween(durationMillis = 120)),
-          ) {
-            ExtendedFloatingActionButton(
-              onClick = onExport,
-              icon = { Icon(Icons.Rounded.Save, contentDescription = null) },
-              text = { Text(stringResource(R.string.action_export)) },
-              containerColor = MaterialTheme.colorScheme.primaryContainer,
-              contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-              modifier = Modifier.testTag("editor_export_fab"),
+          },
+          snackbarHost = {
+            SnackbarHost(
+              hostState = snackbarHostState,
+              modifier = Modifier.padding(bottom = if (useNavigationRail) 12.dp else 92.dp),
             )
-          }
-        },
-        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-      ) { innerPadding ->
-        Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-          AnimatedVisibility(
-            visible = uiState.isLoading || uiState.isDumpingMcupm,
-            enter = fadeIn(tween(durationMillis = 150)),
-            exit = fadeOut(tween(durationMillis = 120)),
-          ) {
-            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-          }
+          },
+        ) { innerPadding ->
+          Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+            AnimatedVisibility(
+              visible = uiState.isLoading || uiState.isDumpingMcupm,
+              enter = fadeIn(tween(durationMillis = 150)),
+              exit = fadeOut(tween(durationMillis = 120)),
+            ) {
+              LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
 
-          HorizontalPager(
-            state = mainPagerState,
-            userScrollEnabled = true,
-            beyondViewportPageCount = 1,
-            modifier = Modifier.fillMaxSize(),
-          ) { page ->
-            Box(modifier = Modifier.fillMaxSize()) {
-              when (MainTab.entries[page]) {
-                MainTab.HOME -> {
-                  HomeTabContent(
-                    cpuDocument = uiState.cpuDocument,
-                    gpuDocument = uiState.gpuDocument,
-                    deviceSlotInfo = uiState.deviceSlotInfo,
-                    isProbingDevice = uiState.isProbingDevice,
-                    isDumpingMcupm = uiState.isDumpingMcupm,
-                    onNavigateToTab = navigateToTab,
-                    onPickCpuFile = onPickCpuFile,
-                    onDumpMcupmRoot = onDumpMcupmRoot,
-                    onPickGpuFile = onPickGpuFile,
-                    onProbeDevice = onProbeFlashDevice,
-                  )
-                }
-
-                MainTab.CPU -> {
-                  val cpuDoc = uiState.cpuDocument
-                  if (cpuDoc == null) {
-                    EmptyTabState(
-                      title = "CPU Tables",
-                      subtitle = "Open mcupm.img from storage or dump the active partition with root.",
-                      icon = Icons.Rounded.Memory,
-                      iconBg = MaterialTheme.colorScheme.secondaryContainer,
-                      iconFg = MaterialTheme.colorScheme.onSecondaryContainer,
-                      primaryLabel = "Open File",
-                      buttonTag = "pick_cpu_file_button",
-                      onPrimaryClick = onPickCpuFile,
-                      secondaryLabel = if (uiState.isDumpingMcupm) "Dumping..." else "Dump via Root",
-                      secondaryEnabled = !uiState.isDumpingMcupm,
-                      secondaryTag = "dump_cpu_root_button",
-                      onSecondaryClick = onDumpMcupmRoot,
-                    )
-                  } else {
-                    CpuOppTabContent(
-                      document = cpuDoc,
-                      selectedCpuCluster = uiState.selectedCpuCluster,
-                      editingEntryIndex = editingCpuEntryIndex,
-                      onEditingEntryChange = { editingCpuEntryIndex = it },
-                      onSelectCpuCluster = onSelectCpuCluster,
-                      onUpdateCpuEntry = onUpdateCpuEntry,
-                      onApplyBulkCpuVoltOffset = onApplyBulkCpuVoltOffset,
-                      onRevertCpuEntry = onRevertCpuEntry,
+            HorizontalPager(
+              state = mainPagerState,
+              userScrollEnabled = true,
+              beyondViewportPageCount = 1,
+              modifier = Modifier.fillMaxSize(),
+            ) { page ->
+              Box(modifier = Modifier.fillMaxSize()) {
+                when (MainTab.entries[page]) {
+                  MainTab.HOME -> {
+                    HomeTabContent(
+                      cpuDocument = uiState.cpuDocument,
+                      gpuDocument = uiState.gpuDocument,
+                      deviceSlotInfo = uiState.deviceSlotInfo,
+                      isProbingDevice = uiState.isProbingDevice,
+                      isDumpingMcupm = uiState.isDumpingMcupm,
+                      onNavigateToTab = navigateToTab,
+                      onPickCpuFile = onPickCpuFile,
+                      onDumpMcupmRoot = onDumpMcupmRoot,
+                      onPickGpuFile = onPickGpuFile,
+                      onProbeDevice = onProbeFlashDevice,
                     )
                   }
-                }
 
-                MainTab.GPU -> {
-                  val gpuDoc = uiState.gpuDocument
-                  if (gpuDoc == null) {
-                    EmptyTabState(
-                      title = "GPU Table",
-                      subtitle = "Open mtk_gpufreq_mt6789.ko to adjust GPU frequencies, voltage, and VSRAM.",
-                      icon = Icons.Rounded.DeveloperBoard,
-                      iconBg = MaterialTheme.colorScheme.tertiaryContainer,
-                      iconFg = MaterialTheme.colorScheme.onTertiaryContainer,
-                      primaryLabel = "Open File",
-                      buttonTag = "pick_gpu_file_button",
-                      onPrimaryClick = onPickGpuFile,
-                    )
-                  } else {
-                    GpuOppTabContent(
-                      document = gpuDoc,
-                      editingEntryIndex = editingGpuEntryIndex,
-                      onEditingEntryChange = { editingGpuEntryIndex = it },
-                      onUpdateGpuEntry = onUpdateGpuEntry,
-                      onApplyBulkGpuVoltOffset = onApplyBulkGpuVoltOffset,
-                      onRevertGpuEntry = onRevertGpuEntry,
+                  MainTab.CPU -> {
+                    val cpuDoc = uiState.cpuDocument
+                    if (cpuDoc == null) {
+                      EmptyTabState(
+                        title = "CPU Tables",
+                        subtitle = "Open mcupm.img from storage or dump the active partition with root.",
+                        icon = Icons.Rounded.Memory,
+                        iconBg = MaterialTheme.colorScheme.secondaryContainer,
+                        iconFg = MaterialTheme.colorScheme.onSecondaryContainer,
+                        primaryLabel = "Open File",
+                        buttonTag = "pick_cpu_file_button",
+                        onPrimaryClick = onPickCpuFile,
+                        secondaryLabel = if (uiState.isDumpingMcupm) "Dumping..." else "Dump Root",
+                        secondaryEnabled = !uiState.isDumpingMcupm,
+                        secondaryTag = "dump_cpu_root_button",
+                        onSecondaryClick = onDumpMcupmRoot,
+                      )
+                    } else {
+                      CpuOppTabContent(
+                        document = cpuDoc,
+                        selectedCpuCluster = uiState.selectedCpuCluster,
+                        editingEntryIndex = editingCpuEntryIndex,
+                        onEditingEntryChange = { editingCpuEntryIndex = it },
+                        onSelectCpuCluster = onSelectCpuCluster,
+                        onUpdateCpuEntry = onUpdateCpuEntry,
+                        onApplyBulkCpuVoltOffset = onApplyBulkCpuVoltOffset,
+                        onRevertCpuEntry = onRevertCpuEntry,
+                      )
+                    }
+                  }
+
+                  MainTab.GPU -> {
+                    val gpuDoc = uiState.gpuDocument
+                    if (gpuDoc == null) {
+                      EmptyTabState(
+                        title = "GPU Table",
+                        subtitle = "Open mtk_gpufreq_mt6789.ko to adjust GPU frequencies, voltage, and VSRAM.",
+                        icon = Icons.Rounded.DeveloperBoard,
+                        iconBg = MaterialTheme.colorScheme.tertiaryContainer,
+                        iconFg = MaterialTheme.colorScheme.onTertiaryContainer,
+                        primaryLabel = "Open File",
+                        buttonTag = "pick_gpu_file_button",
+                        onPrimaryClick = onPickGpuFile,
+                      )
+                    } else {
+                      GpuOppTabContent(
+                        document = gpuDoc,
+                        editingEntryIndex = editingGpuEntryIndex,
+                        onEditingEntryChange = { editingGpuEntryIndex = it },
+                        onUpdateGpuEntry = onUpdateGpuEntry,
+                        onApplyBulkGpuVoltOffset = onApplyBulkGpuVoltOffset,
+                        onRevertGpuEntry = onRevertGpuEntry,
+                      )
+                    }
+                  }
+
+                  MainTab.FLASHER -> {
+                    FlasherTabContent(
+                      deviceInfo = uiState.deviceSlotInfo,
+                      isProbingDevice = uiState.isProbingDevice,
+                      selectedPartition = uiState.flashPartition,
+                      selectedSlotTarget = uiState.flashSlotTarget,
+                      selectedImageName = uiState.activeFlashSourceName,
+                      selectedImageSizeBytes =
+                        if (uiState.flashPartition == FlashPartition.MCUPM &&
+                          uiState.flashUseEditorCpuDoc &&
+                          uiState.cpuDocument != null
+                        ) {
+                          uiState.cpuDocument.originalBytes.size.toLong()
+                        } else {
+                          uiState.flashPickedImageSizeBytes
+                        },
+                      useEditorCpuDocument = uiState.flashUseEditorCpuDoc,
+                      loadedCpuDoc = uiState.cpuDocument,
+                      isFlashing = uiState.isFlashing,
+                      flashProgress = uiState.flashProgress,
+                      lastFlashResult = uiState.lastFlashResult,
+                      availableBackups = uiState.availableBackups,
+                      isLoadingBackups = uiState.isLoadingBackups,
+                      onProbeDevice = onProbeFlashDevice,
+                      onRefreshBackups = onRefreshBackups,
+                      onRestoreBackup = onRestoreBackup,
+                      onSelectPartition = onSelectFlashPartition,
+                      onSelectSlotTarget = onSelectFlashSlotTarget,
+                      onPickImageFile = onPickFlashImage,
+                      onUseEditorCpuImage = onUseEditorCpuImageForFlash,
+                      onRequestFlashWithBackup = onRequestFlashWithBackup,
+                      onRequestFlashWithoutBackup = onRequestFlashWithoutBackup,
+                      onRequestManualReboot = onRequestManualReboot,
                     )
                   }
-                }
-
-                MainTab.FLASHER -> {
-                  FlasherTabContent(
-                    deviceInfo = uiState.deviceSlotInfo,
-                    isProbingDevice = uiState.isProbingDevice,
-                    selectedPartition = uiState.flashPartition,
-                    selectedSlotTarget = uiState.flashSlotTarget,
-                    selectedImageName = uiState.activeFlashSourceName,
-                    selectedImageSizeBytes =
-                      if (uiState.flashPartition == FlashPartition.MCUPM &&
-                        uiState.flashUseEditorCpuDoc &&
-                        uiState.cpuDocument != null
-                      ) {
-                        uiState.cpuDocument.originalBytes.size.toLong()
-                      } else {
-                        uiState.flashPickedImageSizeBytes
-                      },
-                    useEditorCpuDocument = uiState.flashUseEditorCpuDoc,
-                    loadedCpuDoc = uiState.cpuDocument,
-                    isFlashing = uiState.isFlashing,
-                    flashProgress = uiState.flashProgress,
-                    lastFlashResult = uiState.lastFlashResult,
-                    availableBackups = uiState.availableBackups,
-                    isLoadingBackups = uiState.isLoadingBackups,
-                    onProbeDevice = onProbeFlashDevice,
-                    onRefreshBackups = onRefreshBackups,
-                    onRestoreBackup = onRestoreBackup,
-                    onSelectPartition = onSelectFlashPartition,
-                    onSelectSlotTarget = onSelectFlashSlotTarget,
-                    onPickImageFile = onPickFlashImage,
-                    onUseEditorCpuImage = onUseEditorCpuImageForFlash,
-                    onRequestFlashWithBackup = onRequestFlashWithBackup,
-                    onRequestFlashWithoutBackup = onRequestFlashWithoutBackup,
-                    onRequestManualReboot = onRequestManualReboot,
-                  )
                 }
               }
             }
           }
         }
+
+        if (!useNavigationRail) {
+          FloatingBottomBar(
+            pagerState = mainPagerState,
+            uiState = uiState,
+            showExportAction = showExportFab,
+            onSelectTab = navigateToTab,
+            onExport = onExport,
+            modifier =
+              Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+          )
+        }
       }
+    }
+  }
+}
+
+@Composable
+private fun FloatingBottomBar(
+  pagerState: PagerState,
+  uiState: OppEditorUiState,
+  showExportAction: Boolean,
+  onSelectTab: (MainTab) -> Unit,
+  onExport: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val tabs = MainTab.entries
+  val maxPageIndex = (tabs.size - 1).toFloat()
+  val clampedFraction =
+    (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, maxPageIndex)
+
+  Row(
+    modifier = modifier.widthIn(max = 460.dp).fillMaxWidth(),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.Center,
+  ) {
+    Surface(
+      color = MaterialTheme.colorScheme.surfaceContainerHigh,
+      shape = CircleShape,
+      tonalElevation = 4.dp,
+      shadowElevation = 6.dp,
+      modifier = Modifier.weight(1f, fill = false).widthIn(max = 360.dp),
+    ) {
+      BoxWithConstraints(modifier = Modifier.padding(5.dp)) {
+        val slotWidth = (maxWidth / tabs.size).coerceAtLeast(56.dp)
+        val slotHeight = 52.dp
+
+        Surface(
+          color = MaterialTheme.colorScheme.secondaryContainer,
+          shape = CircleShape,
+          modifier =
+            Modifier
+              .offset {
+                val leftPx = slotWidth.toPx() * clampedFraction
+                IntOffset(x = leftPx.roundToInt(), y = 0)
+              }
+              .width(slotWidth)
+              .height(slotHeight),
+        ) {}
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          tabs.forEachIndexed { idx, tab ->
+            val activeWeight = (1f - abs(clampedFraction - idx.toFloat())).coerceIn(0f, 1f)
+            FloatingTabPill(
+              label = tabLabel(tab),
+              icon = tabIcon(tab, activeWeight > 0.5f),
+              activeWeight = activeWeight,
+              hasIndicator = tabHasBadge(tab, uiState),
+              testTag = "bottom_tab_${tab.name.lowercase()}",
+              onClick = { onSelectTab(tab) },
+              modifier = Modifier.width(slotWidth).height(slotHeight),
+            )
+          }
+        }
+      }
+    }
+
+    AnimatedVisibility(
+      visible = showExportAction,
+      enter =
+        fadeIn(tween(durationMillis = 150)) +
+          expandHorizontally(tween(durationMillis = 150)),
+      exit =
+        fadeOut(tween(durationMillis = 120)) +
+          shrinkHorizontally(tween(durationMillis = 120)),
+    ) {
+      Row {
+        Spacer(Modifier.width(10.dp))
+        FloatingActionButton(
+          onClick = onExport,
+          shape = CircleShape,
+          containerColor = MaterialTheme.colorScheme.primaryContainer,
+          contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+          modifier = Modifier.size(56.dp).testTag("editor_export_fab"),
+        ) {
+          Icon(
+            Icons.Rounded.Save,
+            contentDescription = stringResource(R.string.action_export),
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun FloatingTabPill(
+  label: String,
+  icon: ImageVector,
+  activeWeight: Float,
+  hasIndicator: Boolean,
+  testTag: String,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val contentColor =
+    lerp(
+      MaterialTheme.colorScheme.onSurfaceVariant,
+      MaterialTheme.colorScheme.onSecondaryContainer,
+      activeWeight,
+    )
+
+  Box(
+    modifier =
+      modifier
+        .clip(CircleShape)
+        .clickable(onClick = onClick)
+        .testTag(testTag),
+    contentAlignment = Alignment.Center,
+  ) {
+    Column(
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.Center,
+    ) {
+      Box(contentAlignment = Alignment.TopEnd) {
+        Icon(
+          imageVector = icon,
+          contentDescription = null,
+          tint = contentColor,
+          modifier = Modifier.size(20.dp),
+        )
+        if (hasIndicator) {
+          Surface(
+            color = MaterialTheme.colorScheme.primary,
+            shape = CircleShape,
+            modifier = Modifier.size(6.dp).offset(x = 3.dp, y = (-1).dp),
+          ) {}
+        }
+      }
+      Text(
+        text = label,
+        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+        fontWeight = if (activeWeight > 0.5f) FontWeight.SemiBold else FontWeight.Medium,
+        color = contentColor,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
     }
   }
 }
@@ -590,6 +741,14 @@ private fun tabLabel(tab: MainTab): String =
     MainTab.FLASHER -> stringResource(R.string.tab_flash)
   }
 
+private fun tabIcon(tab: MainTab, selected: Boolean): ImageVector =
+  when (tab) {
+    MainTab.HOME -> if (selected) Icons.Rounded.Home else Icons.Outlined.Home
+    MainTab.CPU -> if (selected) Icons.Rounded.Memory else Icons.Outlined.Memory
+    MainTab.GPU -> if (selected) Icons.Rounded.DeveloperBoard else Icons.Outlined.DeveloperBoard
+    MainTab.FLASHER -> if (selected) Icons.Rounded.FlashOn else Icons.Outlined.FlashOn
+  }
+
 private fun tabHasBadge(tab: MainTab, uiState: OppEditorUiState): Boolean =
   when (tab) {
     MainTab.HOME -> false
@@ -597,30 +756,6 @@ private fun tabHasBadge(tab: MainTab, uiState: OppEditorUiState): Boolean =
     MainTab.GPU -> uiState.gpuDocument != null
     MainTab.FLASHER -> uiState.lastFlashResult?.success == true
   }
-
-@Composable
-private fun TabIconWithBadge(
-  tab: MainTab,
-  selected: Boolean,
-  hasDot: Boolean,
-) {
-  val icon =
-    when (tab) {
-      MainTab.HOME -> if (selected) Icons.Rounded.Home else Icons.Outlined.Home
-      MainTab.CPU -> if (selected) Icons.Rounded.Memory else Icons.Outlined.Memory
-      MainTab.GPU -> if (selected) Icons.Rounded.DeveloperBoard else Icons.Outlined.DeveloperBoard
-      MainTab.FLASHER -> if (selected) Icons.Rounded.FlashOn else Icons.Outlined.FlashOn
-    }
-  if (hasDot) {
-    BadgedBox(
-      badge = { Badge(containerColor = MaterialTheme.colorScheme.primary) },
-    ) {
-      Icon(imageVector = icon, contentDescription = null)
-    }
-  } else {
-    Icon(imageVector = icon, contentDescription = null)
-  }
-}
 
 @Composable
 private fun EmptyTabState(
@@ -638,7 +773,7 @@ private fun EmptyTabState(
   onSecondaryClick: (() -> Unit)? = null,
 ) {
   Box(
-    modifier = Modifier.fillMaxSize().padding(24.dp),
+    modifier = Modifier.fillMaxSize().padding(start = 24.dp, end = 24.dp, bottom = 96.dp),
     contentAlignment = Alignment.Center,
   ) {
     Column(
