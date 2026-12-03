@@ -1,0 +1,6 @@
+{
+  "name": "OPP Editor",
+  "description": "OPP table editor for mcupm.img and mtk_gpufreq_mt6789.ko",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
