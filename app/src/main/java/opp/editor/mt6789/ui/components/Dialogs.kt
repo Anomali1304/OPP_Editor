@@ -28,8 +28,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import opp.editor.mt6789.R
 import opp.editor.mt6789.data.FlashExecutionResult
 import opp.editor.mt6789.model.FlashPartition
 import opp.editor.mt6789.model.FlashSlotTarget
@@ -49,22 +51,21 @@ fun ExportWarningDialog(
     onDismissRequest = onDismiss,
     icon = {
       Icon(
-        imageVector = Icons.Rounded.WarningAmber,
-        contentDescription = "Warning",
-        tint = MaterialTheme.colorScheme.error,
+        imageVector = Icons.Rounded.Save,
+        contentDescription = "Export",
+        tint = MaterialTheme.colorScheme.primary,
         modifier = Modifier.size(30.dp),
       )
     },
-    title = { Text("Back up before flashing") },
+    title = { Text(stringResource(R.string.dialog_export_title)) },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
-          text =
-            "Back up your partitions before flashing. Wrong frequency or voltage values can cause a bootloop.",
+          text = stringResource(R.string.dialog_export_body),
           style = MaterialTheme.typography.bodyMedium,
         )
         Surface(
-          color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
+          color = MaterialTheme.colorScheme.surfaceContainerHighest,
           shape = MaterialTheme.shapes.small,
           modifier = Modifier.fillMaxWidth(),
         ) {
@@ -73,22 +74,22 @@ fun ExportWarningDialog(
             verticalArrangement = Arrangement.spacedBy(4.dp),
           ) {
             Text(
-              text = "Checksums & signatures are unverified",
+              text = "Output: $suggestedFilename",
               style = MaterialTheme.typography.titleSmall,
-              color = MaterialTheme.colorScheme.onErrorContainer,
+              color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
               text =
-                "Saves a new '$suggestedFilename' copy with $modifiedRows edited row(s). Only changed fields are patched; file size stays identical.",
+                "Patches $modifiedRows modified row(s) while keeping the exact binary size. Checksums & signatures are left untouched.",
               style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onErrorContainer,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             if (targetType == TargetFileType.GPUFREQ_KO) {
               Text(
                 text =
                   "Some kernel driver tables or regulator limits may still override values at boot.",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onErrorContainer,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
             }
           }

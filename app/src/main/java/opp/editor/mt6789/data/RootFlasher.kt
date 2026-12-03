@@ -1,14 +1,22 @@
 package opp.editor.mt6789.data
 
 import android.content.Context
-import java.io.File
+import android.net.Uri
+import java.io.BufferedInputStream
+import java.io.InputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import opp.editor.mt6789.binary.McupmCodec
+import opp.editor.mt6789.binary.McupmParser
+import opp.editor.mt6789.model.BackupFileInfo
 import opp.editor.mt6789.model.FlashPartition
+import opp.editor.mt6789.model.FlashProgress
 import opp.editor.mt6789.model.FlashSlotTarget
+import opp.editor.mt6789.model.ParseResult
+import opp.editor.mt6789.util.Formatters
 
 data class DeviceSlotInfo(
   val hasProbed: Boolean = false,
@@ -48,9 +56,35 @@ data class FlashExecutionResult(
   val errorDetail: String? = null,
 )
 
+sealed interface FlashSource {
+  val fileName: String
+  val sizeBytes: Long
+
+  data class Bytes(
+    override val fileName: String,
+    val bytes: ByteArray,
+  ) : FlashSource {
+    override val sizeBytes: Long
+      get() = bytes.size.toLong()
+  }
+
+  data class SafUri(
+    override val fileName: String,
+    val uri: Uri,
+    override val sizeBytes: Long,
+  ) : FlashSource
+
+  data class DeviceFile(
+    override val fileName: String,
+    val path: String,
+    override val sizeBytes: Long,
+  ) : FlashSource
+}
+
 object RootFlasher {
 
   const val BACKUP_DIR_PATH = "/sdcard/Download/OPP_Editor_Backup"
+  private const val CHUNK_BYTES = 64 * 1024
 
   internal fun resolveTargetBlockSpecs(
     partition: FlashPartition,
@@ -177,21 +211,119 @@ object RootFlasher {
       )
     }
 
+  suspend fun dumpActiveMcupm(deviceInfo: DeviceSlotInfo): Result<Pair<String, ByteArray>> =
+    withContext(Dispatchers.IO) {
+      val info = if (deviceInfo.hasProbed) deviceInfo else probeDevice()
+      if (!info.isRootAvailable) {
+        return@withContext Result.failure(
+          IllegalStateException("Root access (su) is required to dump mcupm."),
+        )
+      }
+      val spec =
+        resolveTargetBlockSpecs(FlashPartition.MCUPM, FlashSlotTarget.ACTIVE_ONLY, info)
+          .getOrElse { return@withContext Result.failure(it) }
+          .first()
+
+      val dumpRes =
+        runShellBinary(
+          "su",
+          "-c",
+          "if [ ! -e \"${spec.resolvedBlockPath}\" ]; then exit 2; fi; dd if=\"${spec.resolvedBlockPath}\" bs=4096 count=31 2>/dev/null",
+        )
+      if (dumpRes.exitCode != 0) {
+        return@withContext Result.failure(
+          IllegalStateException(
+            dumpRes.stderr.ifBlank {
+              "Failed to read ${spec.resolvedBlockPath} (exit ${dumpRes.exitCode})."
+            },
+          ),
+        )
+      }
+
+      val bytes = dumpRes.stdoutBytes
+      if (bytes.size < McupmCodec.EXPECTED_FILE_SIZE) {
+        return@withContext Result.failure(
+          IllegalStateException(
+            "Expected ${McupmCodec.EXPECTED_FILE_SIZE} bytes from ${spec.partitionNodeName}, got ${bytes.size} bytes.",
+          ),
+        )
+      }
+      val exactBytes =
+        if (bytes.size == McupmCodec.EXPECTED_FILE_SIZE) {
+          bytes
+        } else {
+          bytes.copyOf(McupmCodec.EXPECTED_FILE_SIZE)
+        }
+
+      val suggestedName = "${spec.partitionNodeName}.img"
+      when (val parsed = McupmParser.parse(suggestedName, exactBytes)) {
+        is ParseResult.Error ->
+          Result.failure(IllegalStateException("${parsed.title}: ${parsed.detail}"))
+        is ParseResult.Success -> Result.success(suggestedName to exactBytes)
+      }
+    }
+
+  suspend fun listBackups(): Result<List<BackupFileInfo>> =
+    withContext(Dispatchers.IO) {
+      val script =
+        """
+        if [ -d "$BACKUP_DIR_PATH" ]; then
+          for f in "$BACKUP_DIR_PATH"/*.img; do
+            if [ -f "${'$'}f" ]; then
+              SZ=$(wc -c < "${'$'}f" 2>/dev/null || echo 0)
+              echo "${'$'}SZ|${'$'}f"
+            fi
+          done
+        fi
+        """.trimIndent()
+      val res = runShell("su", "-c", script)
+      if (res.exitCode != 0) {
+        return@withContext Result.failure(
+          IllegalStateException(res.stderr.ifBlank { "Unable to read backup folder." }),
+        )
+      }
+      val items =
+        res.stdout
+          .lines()
+          .mapNotNull { line ->
+            val sep = line.indexOf('|')
+            if (sep <= 0) return@mapNotNull null
+            val size = line.substring(0, sep).trim().toLongOrNull() ?: 0L
+            val fullPath = line.substring(sep + 1).trim()
+            val fileName = fullPath.substringAfterLast('/')
+            if (fileName.isBlank()) return@mapNotNull null
+            val hint =
+              when {
+                fileName.lowercase(Locale.US).contains("vendor_dlkm") -> FlashPartition.VENDOR_DLKM
+                fileName.lowercase(Locale.US).contains("mcupm") -> FlashPartition.MCUPM
+                else -> null
+              }
+            BackupFileInfo(
+              fileName = fileName,
+              fullPath = fullPath,
+              sizeBytes = size,
+              partitionHint = hint,
+            )
+          }
+          .sortedByDescending { it.fileName }
+      Result.success(items)
+    }
+
   suspend fun backupAndFlash(
     context: Context,
     partition: FlashPartition,
     slotTarget: FlashSlotTarget,
-    imageBytes: ByteArray,
-    sourceFileName: String,
+    source: FlashSource,
     createBackup: Boolean,
     deviceInfo: DeviceSlotInfo,
+    onProgress: (FlashProgress) -> Unit = {},
   ): FlashExecutionResult =
     withContext(Dispatchers.IO) {
       val logs = mutableListOf<String>()
       val backupFiles = mutableListOf<String>()
       val flashedSlots = mutableListOf<String>()
 
-      val nameError = FlashPartition.validateImageFilename(sourceFileName, partition)
+      val nameError = FlashPartition.validateImageFilename(source.fileName, partition)
       if (nameError != null) {
         return@withContext FlashExecutionResult(
           success = false,
@@ -205,7 +337,7 @@ object RootFlasher {
         )
       }
 
-      if (imageBytes.isEmpty()) {
+      if (source.sizeBytes <= 0L) {
         return@withContext FlashExecutionResult(
           success = false,
           partition = partition,
@@ -231,6 +363,22 @@ object RootFlasher {
         )
       }
 
+      if (partition == FlashPartition.MCUPM) {
+        val mcupmCheckError = validateMcupmSource(context, source)
+        if (mcupmCheckError != null) {
+          return@withContext FlashExecutionResult(
+            success = false,
+            partition = partition,
+            slotTarget = slotTarget,
+            flashedSlots = emptyList(),
+            backupFiles = emptyList(),
+            logs = listOf("ERROR: $mcupmCheckError"),
+            errorTitle = "Invalid mcupm image",
+            errorDetail = mcupmCheckError,
+          )
+        }
+      }
+
       val targetSpecs =
         resolveTargetBlockSpecs(partition, slotTarget, deviceInfo).getOrElse { err ->
           return@withContext FlashExecutionResult(
@@ -245,144 +393,363 @@ object RootFlasher {
           )
         }
 
-      val stagedFile = File(context.cacheDir, "opp_flash_stage_${partition.partitionName}.img")
-      try {
-        stagedFile.writeBytes(imageBytes)
-        logs += "Preparing image: $sourceFileName (${imageBytes.size} bytes)"
-        val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+      logs += "Preparing image: ${source.fileName} (${Formatters.formatFileSize(source.sizeBytes)})"
+      val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+
+      if (createBackup) {
+        val mkdirRes = runShell("su", "-c", "mkdir -p '$BACKUP_DIR_PATH'")
+        if (mkdirRes.exitCode != 0) {
+          return@withContext FlashExecutionResult(
+            success = false,
+            partition = partition,
+            slotTarget = slotTarget,
+            flashedSlots = emptyList(),
+            backupFiles = backupFiles,
+            logs = logs + "ERROR: Failed to create backup directory $BACKUP_DIR_PATH: ${mkdirRes.stderr}",
+            errorTitle = "Backup failed",
+            errorDetail = "Failed to create backup directory at $BACKUP_DIR_PATH.",
+          )
+        }
+      }
+
+      for (spec in targetSpecs) {
+        onProgress(
+          FlashProgress(
+            stage = "Checking ${spec.slotLabel}",
+            detail = spec.resolvedBlockPath,
+            fraction = null,
+          ),
+        )
+
+        val verifyRes =
+          runShell(
+            "su",
+            "-c",
+            """
+            if [ ! -e "${spec.resolvedBlockPath}" ]; then
+              echo "MISSING"
+              exit 2
+            fi
+            BSIZE=$(blockdev --getsize64 "${spec.resolvedBlockPath}" 2>/dev/null || echo 0)
+            echo "BSIZE=${'$'}BSIZE"
+            """.trimIndent(),
+          )
+        if (verifyRes.exitCode != 0 || verifyRes.stdout.contains("MISSING")) {
+          return@withContext FlashExecutionResult(
+            success = false,
+            partition = partition,
+            slotTarget = slotTarget,
+            flashedSlots = flashedSlots,
+            backupFiles = backupFiles,
+            logs = logs + "ERROR: Block device ${spec.resolvedBlockPath} not found.",
+            errorTitle = "Partition not found",
+            errorDetail =
+              "Partition path ${spec.resolvedBlockPath} (${spec.slotLabel}) was not found on this device.",
+          )
+        }
+
+        val blockSize =
+          verifyRes.stdout
+            .lines()
+            .firstOrNull { it.startsWith("BSIZE=") }
+            ?.removePrefix("BSIZE=")
+            ?.trim()
+            ?.toLongOrNull() ?: 0L
+        if (blockSize > 0L && source.sizeBytes > blockSize) {
+          return@withContext FlashExecutionResult(
+            success = false,
+            partition = partition,
+            slotTarget = slotTarget,
+            flashedSlots = flashedSlots,
+            backupFiles = backupFiles,
+            logs =
+              logs +
+                "ERROR: Image size (${source.sizeBytes} B) exceeds ${spec.partitionNodeName} capacity ($blockSize B).",
+            errorTitle = "Image too large",
+            errorDetail =
+              "Image size (${Formatters.formatFileSize(source.sizeBytes)}) exceeds partition ${spec.partitionNodeName} capacity (${Formatters.formatFileSize(blockSize)}).",
+          )
+        }
 
         if (createBackup) {
-          val mkdirRes = runShell("su", "-c", "mkdir -p '$BACKUP_DIR_PATH'")
-          if (mkdirRes.exitCode != 0) {
+          val backupPath = "$BACKUP_DIR_PATH/${spec.partitionNodeName}_backup_$timestamp.img"
+          logs += "Backing up ${spec.slotLabel} -> $backupPath..."
+          val backupRes =
+            runBackupWithProgress(
+              blockPath = spec.resolvedBlockPath,
+              backupPath = backupPath,
+              expectedBytes = blockSize,
+              slotLabel = spec.slotLabel,
+              onProgress = onProgress,
+            )
+          if (backupRes.exitCode != 0) {
             return@withContext FlashExecutionResult(
               success = false,
               partition = partition,
               slotTarget = slotTarget,
-              flashedSlots = emptyList(),
+              flashedSlots = flashedSlots,
               backupFiles = backupFiles,
-              logs = logs + "ERROR: Failed to create backup directory $BACKUP_DIR_PATH: ${mkdirRes.stderr}",
+              logs = logs + "ERROR: Backup failed: ${backupRes.stderr.ifBlank { backupRes.stdout }}",
               errorTitle = "Backup failed",
-              errorDetail = "Failed to create backup directory at $BACKUP_DIR_PATH.",
+              errorDetail =
+                "Failed to back up ${spec.slotLabel}: ${backupRes.stderr.ifBlank { "exit code ${backupRes.exitCode}" }}",
             )
           }
+          backupFiles += backupPath
+          logs += "Backup saved: $backupPath"
         }
 
-        for (spec in targetSpecs) {
-          val verifyRes =
-            runShell(
-              "su",
-              "-c",
-              """
-              if [ ! -e "${spec.resolvedBlockPath}" ]; then
-                echo "MISSING"
-                exit 2
-              fi
-              BSIZE=$(blockdev --getsize64 "${spec.resolvedBlockPath}" 2>/dev/null || echo 0)
-              echo "BSIZE=${'$'}BSIZE"
-              """.trimIndent(),
-            )
-          if (verifyRes.exitCode != 0 || verifyRes.stdout.contains("MISSING")) {
-            return@withContext FlashExecutionResult(
-              success = false,
-              partition = partition,
-              slotTarget = slotTarget,
-              flashedSlots = flashedSlots,
-              backupFiles = backupFiles,
-              logs = logs + "ERROR: Block device ${spec.resolvedBlockPath} not found.",
-              errorTitle = "Partition not found",
-              errorDetail =
-                "Partition path ${spec.resolvedBlockPath} (${spec.slotLabel}) was not found on this device.",
-            )
-          }
-
-          val blockSize =
-            verifyRes.stdout
-              .lines()
-              .firstOrNull { it.startsWith("BSIZE=") }
-              ?.removePrefix("BSIZE=")
-              ?.trim()
-              ?.toLongOrNull() ?: 0L
-          if (blockSize > 0L && imageBytes.size.toLong() > blockSize) {
-            return@withContext FlashExecutionResult(
-              success = false,
-              partition = partition,
-              slotTarget = slotTarget,
-              flashedSlots = flashedSlots,
-              backupFiles = backupFiles,
-              logs =
-                logs +
-                  "ERROR: Image size (${imageBytes.size} B) exceeds ${spec.partitionNodeName} capacity ($blockSize B).",
-              errorTitle = "Image too large",
-              errorDetail =
-                "Image size (${imageBytes.size} bytes) exceeds partition ${spec.partitionNodeName} size ($blockSize bytes).",
-            )
-          }
-
-          if (createBackup) {
-            val backupPath = "$BACKUP_DIR_PATH/${spec.partitionNodeName}_backup_$timestamp.img"
-            logs += "Backing up ${spec.slotLabel} -> $backupPath..."
-            val backupRes =
-              runShell(
-                "su",
-                "-c",
-                "dd if=\"${spec.resolvedBlockPath}\" of=\"$backupPath\" bs=4096 && sync",
+        logs += "Flashing ${spec.slotLabel} (${spec.resolvedBlockPath})..."
+        val flashRes =
+          when (source) {
+            is FlashSource.Bytes ->
+              streamInputToBlock(
+                inputFactory = { source.bytes.inputStream() },
+                totalBytes = source.sizeBytes,
+                blockPath = spec.resolvedBlockPath,
+                slotLabel = spec.slotLabel,
+                onProgress = onProgress,
               )
-            if (backupRes.exitCode != 0) {
-              return@withContext FlashExecutionResult(
-                success = false,
-                partition = partition,
-                slotTarget = slotTarget,
-                flashedSlots = flashedSlots,
-                backupFiles = backupFiles,
-                logs = logs + "ERROR: Backup failed: ${backupRes.stderr.ifBlank { backupRes.stdout }}",
-                errorTitle = "Backup failed",
-                errorDetail =
-                  "Failed to back up ${spec.slotLabel}: ${backupRes.stderr.ifBlank { "exit code ${backupRes.exitCode}" }}",
+            is FlashSource.SafUri ->
+              streamInputToBlock(
+                inputFactory = {
+                  SafFileIo.openInputStream(context, source.uri)
+                    ?: error("Unable to open ${source.fileName} stream.")
+                },
+                totalBytes = source.sizeBytes,
+                blockPath = spec.resolvedBlockPath,
+                slotLabel = spec.slotLabel,
+                onProgress = onProgress,
+              )
+            is FlashSource.DeviceFile ->
+              flashFromDevicePath(
+                deviceFilePath = source.path,
+                totalBytes = source.sizeBytes,
+                blockPath = spec.resolvedBlockPath,
+                slotLabel = spec.slotLabel,
+                onProgress = onProgress,
+              )
+          }
+
+        if (flashRes.exitCode != 0) {
+          val rawMsg = flashRes.stderr.ifBlank { flashRes.stdout }
+          val extraHint =
+            if (partition == FlashPartition.VENDOR_DLKM &&
+              (rawMsg.contains("Read-only", ignoreCase = true) || rawMsg.contains("Operation not permitted", ignoreCase = true))
+            ) {
+              "\nHint: vendor_dlkm may be locked by a mounted dynamic dm-linear device while Android is booted."
+            } else {
+              ""
+            }
+          return@withContext FlashExecutionResult(
+            success = false,
+            partition = partition,
+            slotTarget = slotTarget,
+            flashedSlots = flashedSlots,
+            backupFiles = backupFiles,
+            logs = logs + "ERROR: Flash failed on ${spec.slotLabel}: $rawMsg$extraHint",
+            errorTitle = "Flash failed",
+            errorDetail =
+              "Failed to write to ${spec.resolvedBlockPath}: ${rawMsg.ifBlank { "exit code ${flashRes.exitCode}" }}$extraHint",
+          )
+        }
+        flashedSlots += spec.slotLabel
+        logs += "Flashed ${spec.slotLabel} successfully"
+      }
+
+      FlashExecutionResult(
+        success = true,
+        partition = partition,
+        slotTarget = slotTarget,
+        flashedSlots = flashedSlots,
+        backupFiles = backupFiles,
+        logs = logs,
+      )
+    }
+
+  private fun validateMcupmSource(context: Context, source: FlashSource): String? {
+    if (source.sizeBytes != McupmCodec.EXPECTED_FILE_SIZE.toLong()) {
+      return "Expected ${McupmCodec.EXPECTED_FILE_SIZE} bytes for mcupm, got ${source.sizeBytes} bytes."
+    }
+    val bytes =
+      when (source) {
+        is FlashSource.Bytes -> source.bytes
+        is FlashSource.SafUri ->
+          runCatching {
+            SafFileIo.openInputStream(context, source.uri)?.use { it.readBytes() }
+          }.getOrNull() ?: return "Unable to read ${source.fileName} for verification."
+        is FlashSource.DeviceFile -> {
+          val res = runShellBinary("su", "-c", "cat \"${source.path}\"")
+          if (res.exitCode != 0) return "Unable to read ${source.fileName} for verification."
+          res.stdoutBytes
+        }
+      }
+    return when (val parsed = McupmParser.parse(source.fileName, bytes)) {
+      is ParseResult.Success -> null
+      is ParseResult.Error -> "${parsed.title}: ${parsed.detail}"
+    }
+  }
+
+  private fun runBackupWithProgress(
+    blockPath: String,
+    backupPath: String,
+    expectedBytes: Long,
+    slotLabel: String,
+    onProgress: (FlashProgress) -> Unit,
+  ): ShellResult {
+    onProgress(
+      FlashProgress(
+        stage = "Backing up $slotLabel",
+        detail = backupPath.substringAfterLast('/'),
+        fraction = if (expectedBytes > 0L) 0f else null,
+      ),
+    )
+
+    val script =
+      """
+      rm -f "$backupPath"
+      dd if="$blockPath" of="$backupPath" bs=65536 2>"$backupPath.err" &
+      DD_PID=$!
+      while kill -0 ${'$'}DD_PID 2>/dev/null; do
+        SZ=$(wc -c < "$backupPath" 2>/dev/null || echo 0)
+        echo "PROG:${'$'}SZ"
+        sleep 0.25
+      done
+      wait ${'$'}DD_PID
+      RC=${'$'}?
+      if [ -f "$backupPath.err" ]; then
+        cat "$backupPath.err" >&2
+        rm -f "$backupPath.err"
+      fi
+      sync
+      exit ${'$'}RC
+      """.trimIndent()
+
+    return try {
+      val process = ProcessBuilder("su", "-c", script).start()
+      val stdoutLines = mutableListOf<String>()
+      process.inputStream.bufferedReader().useLines { lines ->
+        lines.forEach { line ->
+          if (line.startsWith("PROG:")) {
+            val written = line.removePrefix("PROG:").trim().toLongOrNull() ?: 0L
+            val fraction =
+              if (expectedBytes > 0L) (written.toFloat() / expectedBytes.toFloat()).coerceIn(0f, 1f)
+              else null
+            val detail =
+              if (expectedBytes > 0L) {
+                "${Formatters.formatFileSize(written)} / ${Formatters.formatFileSize(expectedBytes)}"
+              } else {
+                Formatters.formatFileSize(written)
+              }
+            onProgress(
+              FlashProgress(
+                stage = "Backing up $slotLabel",
+                detail = detail,
+                fraction = fraction,
+              ),
+            )
+          } else {
+            stdoutLines += line
+          }
+        }
+      }
+      val stderr = process.errorStream.bufferedReader().use { it.readText() }
+      val exitCode = process.waitFor()
+      ShellResult(exitCode = exitCode, stdout = stdoutLines.joinToString("\n"), stderr = stderr)
+    } catch (t: Throwable) {
+      ShellResult(exitCode = -1, stdout = "", stderr = t.message ?: "Backup error")
+    }
+  }
+
+  private fun streamInputToBlock(
+    inputFactory: () -> InputStream,
+    totalBytes: Long,
+    blockPath: String,
+    slotLabel: String,
+    onProgress: (FlashProgress) -> Unit,
+  ): ShellResult {
+    onProgress(
+      FlashProgress(
+        stage = "Flashing $slotLabel",
+        detail = "0 B / ${Formatters.formatFileSize(totalBytes)}",
+        fraction = 0f,
+      ),
+    )
+
+    val flashCmd =
+      """
+      RO=$(blockdev --getro "$blockPath" 2>/dev/null || echo 0)
+      if [ "${'$'}RO" = "1" ]; then
+        blockdev --setrw "$blockPath" 2>/dev/null || true
+      fi
+      dd of="$blockPath" bs=65536 conv=fsync && sync
+      """.trimIndent()
+
+    return try {
+      val process = ProcessBuilder("su", "-c", flashCmd).start()
+      val buf = ByteArray(CHUNK_BYTES)
+      var written = 0L
+      var lastReported = 0L
+
+      process.outputStream.use { out ->
+        BufferedInputStream(inputFactory(), CHUNK_BYTES).use { input ->
+          while (true) {
+            val read = input.read(buf)
+            if (read <= 0) break
+            out.write(buf, 0, read)
+            written += read
+            if (written == totalBytes || written - lastReported >= 256 * 1024 || totalBytes <= 256 * 1024) {
+              lastReported = written
+              val frac =
+                if (totalBytes > 0L) (written.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+                else null
+              onProgress(
+                FlashProgress(
+                  stage = "Flashing $slotLabel",
+                  detail = "${Formatters.formatFileSize(written)} / ${Formatters.formatFileSize(totalBytes)}",
+                  fraction = frac,
+                ),
               )
             }
-            backupFiles += backupPath
-            logs += "Backup saved: $backupPath"
           }
-
-          logs += "Flashing ${spec.slotLabel} (${spec.resolvedBlockPath})..."
-          val flashCmd =
-            """
-            RO=$(blockdev --getro "${spec.resolvedBlockPath}" 2>/dev/null || echo 0)
-            if [ "${'$'}RO" = "1" ]; then
-              blockdev --setrw "${spec.resolvedBlockPath}" 2>/dev/null || true
-            fi
-            dd if="${stagedFile.absolutePath}" of="${spec.resolvedBlockPath}" bs=4096 conv=fsync && sync
-            """.trimIndent()
-          val flashRes = runShell("su", "-c", flashCmd)
-          if (flashRes.exitCode != 0) {
-            return@withContext FlashExecutionResult(
-              success = false,
-              partition = partition,
-              slotTarget = slotTarget,
-              flashedSlots = flashedSlots,
-              backupFiles = backupFiles,
-              logs = logs + "ERROR: Flash failed on ${spec.slotLabel}: ${flashRes.stderr.ifBlank { flashRes.stdout }}",
-              errorTitle = "Flash failed",
-              errorDetail =
-                "Failed to write to ${spec.resolvedBlockPath}: ${flashRes.stderr.ifBlank { "exit code ${flashRes.exitCode}" }}",
-            )
-          }
-          flashedSlots += spec.slotLabel
-          logs += "Flashed ${spec.slotLabel} successfully"
         }
-
-        FlashExecutionResult(
-          success = true,
-          partition = partition,
-          slotTarget = slotTarget,
-          flashedSlots = flashedSlots,
-          backupFiles = backupFiles,
-          logs = logs,
-        )
-      } finally {
-        runCatching { stagedFile.delete() }
+        out.flush()
       }
+
+      val stdout = process.inputStream.bufferedReader().use { it.readText() }
+      val stderr = process.errorStream.bufferedReader().use { it.readText() }
+      val exitCode = process.waitFor()
+      ShellResult(exitCode = exitCode, stdout = stdout, stderr = stderr)
+    } catch (t: Throwable) {
+      ShellResult(exitCode = -1, stdout = "", stderr = t.message ?: "Flash stream error")
     }
+  }
+
+  private fun flashFromDevicePath(
+    deviceFilePath: String,
+    totalBytes: Long,
+    blockPath: String,
+    slotLabel: String,
+    onProgress: (FlashProgress) -> Unit,
+  ): ShellResult {
+    onProgress(
+      FlashProgress(
+        stage = "Restoring $slotLabel",
+        detail = "${deviceFilePath.substringAfterLast('/')} (${Formatters.formatFileSize(totalBytes)})",
+        fraction = null,
+      ),
+    )
+
+    val flashCmd =
+      """
+      RO=$(blockdev --getro "$blockPath" 2>/dev/null || echo 0)
+      if [ "${'$'}RO" = "1" ]; then
+        blockdev --setrw "$blockPath" 2>/dev/null || true
+      fi
+      dd if="$deviceFilePath" of="$blockPath" bs=65536 conv=fsync && sync
+      """.trimIndent()
+    return runShell("su", "-c", flashCmd)
+  }
 
   suspend fun rebootDevice(): Result<Unit> =
     withContext(Dispatchers.IO) {
@@ -404,6 +771,12 @@ object RootFlasher {
     val stderr: String,
   )
 
+  private data class ShellBinaryResult(
+    val exitCode: Int,
+    val stdoutBytes: ByteArray,
+    val stderr: String,
+  )
+
   private fun runShell(vararg command: String): ShellResult {
     return try {
       val process = ProcessBuilder(*command).start()
@@ -413,6 +786,22 @@ object RootFlasher {
       ShellResult(exitCode = exitCode, stdout = stdout, stderr = stderr)
     } catch (t: Throwable) {
       ShellResult(exitCode = -1, stdout = "", stderr = t.message ?: "Shell execution error")
+    }
+  }
+
+  private fun runShellBinary(vararg command: String): ShellBinaryResult {
+    return try {
+      val process = ProcessBuilder(*command).start()
+      val stdoutBytes = process.inputStream.use { it.readBytes() }
+      val stderr = process.errorStream.bufferedReader().use { it.readText() }
+      val exitCode = process.waitFor()
+      ShellBinaryResult(exitCode = exitCode, stdoutBytes = stdoutBytes, stderr = stderr)
+    } catch (t: Throwable) {
+      ShellBinaryResult(
+        exitCode = -1,
+        stdoutBytes = ByteArray(0),
+        stderr = t.message ?: "Shell execution error",
+      )
     }
   }
 }

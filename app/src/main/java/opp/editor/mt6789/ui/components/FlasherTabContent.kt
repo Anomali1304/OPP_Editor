@@ -31,9 +31,11 @@ import androidx.compose.material.icons.rounded.DeveloperBoard
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -42,9 +44,11 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
@@ -64,9 +68,12 @@ import androidx.compose.ui.unit.dp
 import opp.editor.mt6789.data.DeviceSlotInfo
 import opp.editor.mt6789.data.FlashExecutionResult
 import opp.editor.mt6789.data.RootFlasher
+import opp.editor.mt6789.model.BackupFileInfo
 import opp.editor.mt6789.model.FlashPartition
+import opp.editor.mt6789.model.FlashProgress
 import opp.editor.mt6789.model.FlashSlotTarget
 import opp.editor.mt6789.model.OppDocument
+import opp.editor.mt6789.util.Formatters
 
 @Composable
 fun FlasherTabContent(
@@ -75,12 +82,17 @@ fun FlasherTabContent(
   selectedPartition: FlashPartition,
   selectedSlotTarget: FlashSlotTarget,
   selectedImageName: String?,
-  selectedImageSizeBytes: Int?,
+  selectedImageSizeBytes: Long?,
   useEditorCpuDocument: Boolean,
   loadedCpuDoc: OppDocument.CpuMcupmDocument?,
   isFlashing: Boolean,
+  flashProgress: FlashProgress?,
   lastFlashResult: FlashExecutionResult?,
+  availableBackups: List<BackupFileInfo>,
+  isLoadingBackups: Boolean,
   onProbeDevice: () -> Unit,
+  onRefreshBackups: () -> Unit,
+  onRestoreBackup: (BackupFileInfo) -> Unit,
   onSelectPartition: (FlashPartition) -> Unit,
   onSelectSlotTarget: (FlashSlotTarget) -> Unit,
   onPickImageFile: () -> Unit,
@@ -91,18 +103,17 @@ fun FlasherTabContent(
 ) {
   val hasValidSource =
     (selectedPartition == FlashPartition.MCUPM && useEditorCpuDocument && loadedCpuDoc != null) ||
-      (selectedImageSizeBytes != null && selectedImageSizeBytes > 0)
+      (selectedImageSizeBytes != null && selectedImageSizeBytes > 0L)
 
   Box(
     modifier = Modifier.fillMaxSize(),
     contentAlignment = Alignment.TopCenter,
   ) {
     LazyColumn(
-      modifier = Modifier.fillMaxSize().widthIn(max = 700.dp),
-      contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 112.dp),
+      modifier = Modifier.fillMaxSize().widthIn(max = 720.dp),
+      contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 32.dp),
       verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-      // 1. Clean & Compact Root + Active Slot Strip
       item {
         DeviceStatusStrip(
           deviceInfo = deviceInfo,
@@ -112,7 +123,6 @@ fun FlasherTabContent(
         )
       }
 
-      // 2. Partition & Image File Card
       item {
         Card(
           colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
@@ -183,7 +193,7 @@ fun FlasherTabContent(
                   )
                   Text(
                     text =
-                      "${loadedCpuDoc.originalBytes.size} bytes • ${loadedCpuDoc.modifiedCount} modified row(s)",
+                      "${Formatters.formatFileSize(loadedCpuDoc.originalBytes.size.toLong())} · ${loadedCpuDoc.visibleModifiedCount} edited row(s)",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary,
                   )
@@ -196,7 +206,7 @@ fun FlasherTabContent(
                     overflow = TextOverflow.Ellipsis,
                   )
                   Text(
-                    text = "$selectedImageSizeBytes bytes",
+                    text = Formatters.formatFileSize(selectedImageSizeBytes),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                   )
@@ -259,7 +269,6 @@ fun FlasherTabContent(
         }
       }
 
-      // 3. Target Slot Card
       item {
         Card(
           colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
@@ -369,9 +378,60 @@ fun FlasherTabContent(
         }
       }
 
-      // 4. Flash Action Buttons (With Backup & Without Backup)
       item {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          AnimatedVisibility(
+            visible = isFlashing && flashProgress != null,
+            enter = fadeIn(tween(durationMillis = 150)),
+            exit = fadeOut(tween(durationMillis = 120)),
+          ) {
+            flashProgress?.let { prog ->
+              Surface(
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth().testTag("flasher_progress_card"),
+              ) {
+                Column(
+                  modifier = Modifier.fillMaxWidth().padding(14.dp),
+                  verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                  ) {
+                    Text(
+                      text = prog.stage,
+                      style = MaterialTheme.typography.labelLarge,
+                      fontWeight = FontWeight.SemiBold,
+                      color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                    if (prog.fraction != null) {
+                      Text(
+                        text = "${(prog.fraction * 100f).toInt()}%",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                      )
+                    }
+                  }
+                  if (prog.fraction != null) {
+                    LinearProgressIndicator(
+                      progress = { prog.fraction },
+                      modifier = Modifier.fillMaxWidth(),
+                    )
+                  } else {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                  }
+                  Text(
+                    text = prog.detail,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                  )
+                }
+              }
+            }
+          }
+
           Button(
             onClick = onRequestFlashWithBackup,
             enabled = hasValidSource && !isFlashing,
@@ -389,7 +449,7 @@ fun FlasherTabContent(
                 strokeWidth = 2.dp,
               )
               Spacer(Modifier.width(10.dp))
-              Text("Flashing ${selectedPartition.partitionName}...")
+              Text("Working on ${selectedPartition.partitionName}...")
             } else {
               Icon(Icons.Rounded.Backup, contentDescription = null, modifier = Modifier.size(20.dp))
               Spacer(Modifier.width(8.dp))
@@ -421,7 +481,6 @@ fun FlasherTabContent(
         }
       }
 
-      // 5. Execution Log & Manual Reboot Button
       item {
         AnimatedVisibility(
           visible = lastFlashResult != null,
@@ -492,6 +551,106 @@ fun FlasherTabContent(
                     )
                     Spacer(Modifier.width(8.dp))
                     Text("Reboot Device")
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
+      if (deviceInfo.isRootAvailable) {
+        item {
+          Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            shape = RoundedCornerShape(18.dp),
+          ) {
+            Column(
+              modifier = Modifier.fillMaxWidth().padding(16.dp),
+              verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  Icon(
+                    Icons.Rounded.History,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp),
+                  )
+                  Text(
+                    text = "Saved Backups",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                  )
+                }
+                FilledTonalIconButton(
+                  onClick = onRefreshBackups,
+                  enabled = !isLoadingBackups && !isFlashing,
+                  modifier = Modifier.size(36.dp).testTag("flasher_refresh_backups_button"),
+                ) {
+                  if (isLoadingBackups) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                  } else {
+                    Icon(
+                      Icons.Rounded.Refresh,
+                      contentDescription = "Refresh saved backups",
+                      modifier = Modifier.size(18.dp),
+                    )
+                  }
+                }
+              }
+
+              if (availableBackups.isEmpty()) {
+                Text(
+                  text = "No partition backups found yet. Flashing with backup will save them automatically.",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              } else {
+                availableBackups.forEach { backup ->
+                  Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                  ) {
+                    Row(
+                      modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                      Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                          text = backup.fileName,
+                          style = MaterialTheme.typography.bodySmall,
+                          fontWeight = FontWeight.SemiBold,
+                          maxLines = 1,
+                          overflow = TextOverflow.Ellipsis,
+                        )
+                        val hintText =
+                          backup.partitionHint?.partitionName?.let { "$it · " } ?: ""
+                        Text(
+                          text = "$hintText${Formatters.formatFileSize(backup.sizeBytes)}",
+                          style = MaterialTheme.typography.labelSmall,
+                          color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                      }
+                      FilledTonalButton(
+                        onClick = { onRestoreBackup(backup) },
+                        enabled = !isFlashing,
+                        modifier = Modifier.heightIn(min = 40.dp),
+                      ) {
+                        Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Restore", style = MaterialTheme.typography.labelMedium)
+                      }
+                    }
                   }
                 }
               }

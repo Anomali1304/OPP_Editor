@@ -6,11 +6,14 @@ import opp.editor.mt6789.binary.McupmCodec
 import opp.editor.mt6789.binary.McupmParser
 import opp.editor.mt6789.data.DeviceSlotInfo
 import opp.editor.mt6789.data.RootFlasher
+import opp.editor.mt6789.model.BackupFileInfo
 import opp.editor.mt6789.model.CpuCluster
 import opp.editor.mt6789.model.FlashPartition
 import opp.editor.mt6789.model.FlashSlotTarget
+import opp.editor.mt6789.model.MainTab
 import opp.editor.mt6789.model.OppDocument
 import opp.editor.mt6789.model.ParseResult
+import opp.editor.mt6789.util.Formatters
 import opp.editor.mt6789.viewmodel.OppEditorViewModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -20,6 +23,38 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class OppEditorViewModelTest {
+
+  @Test
+  fun `initial tab is Home, visibleEntries hides dup row, and bulk offset updates with undo`() {
+    val bytes = buildStockMcupm()
+    val parsed = (McupmParser.parse("mcupm.img", bytes) as ParseResult.Success).document
+      as OppDocument.CpuMcupmDocument
+
+    val vm = OppEditorViewModel()
+    assertEquals(MainTab.HOME, vm.uiState.value.selectedTab)
+
+    vm.loadParsedDocument(parsed)
+    assertEquals(MainTab.CPU, vm.uiState.value.selectedTab)
+
+    val loadedDoc = vm.uiState.value.cpuDocument!!
+    val littleTable = loadedDoc.tables.first { it.cluster == CpuCluster.LITTLE_CPU }
+    assertEquals(25, littleTable.entries.size)
+    assertEquals(24, littleTable.visibleEntries.size)
+    assertFalse(littleTable.visibleEntries.any { it.isDup })
+
+    val origTopVolt = littleTable.entries[0].volt
+    vm.applyBulkCpuVoltOffset(CpuCluster.LITTLE_CPU, -25)
+    assertEquals(1, vm.uiState.value.undoStackSize)
+
+    val afterBulk = vm.uiState.value.cpuDocument!!
+    val updatedLittle = afterBulk.tables.first { it.cluster == CpuCluster.LITTLE_CPU }
+    assertEquals(origTopVolt - 2500, updatedLittle.entries[0].volt)
+    assertEquals(updatedLittle.entries[23].word0, updatedLittle.entries[24].word0)
+
+    vm.undo()
+    assertEquals(0, vm.uiState.value.undoStackSize)
+    assertEquals(0, vm.uiState.value.cpuDocument!!.modifiedCount)
+  }
 
   @Test
   fun `viewModel mirrors dup row, supports undo, and resets to original`() {
@@ -40,6 +75,7 @@ class OppEditorViewModelTest {
     assertEquals(63750, smallAfter.entries[24].volt)
     assertEquals(smallAfter.entries[23].word0, smallAfter.entries[24].word0)
     assertEquals(2, afterEdit.modifiedCount)
+    assertEquals(1, afterEdit.visibleModifiedCount)
     assertEquals(1, vm.uiState.value.undoStackSize)
 
     val invalidErr = vm.updateCpuEntry(CpuCluster.LITTLE_CPU, index = 1, freqMhz = 2100, volt = 98000, posdiv = 0)
@@ -77,19 +113,17 @@ class OppEditorViewModelTest {
   }
 
   @Test
-  fun `flasher enforces mcupm dual-slot vs vendor_dlkm active-slot-only and rejects vendor`() {
+  fun `flasher enforces mcupm dual-slot vs vendor_dlkm active-slot-only, rejects vendor, and supports backup restore`() {
     val vm = OppEditorViewModel()
     vm.setFlashPartition(FlashPartition.MCUPM)
     vm.setFlashSlotTarget(FlashSlotTarget.BOTH_SLOTS)
     assertEquals(FlashSlotTarget.BOTH_SLOTS, vm.uiState.value.flashSlotTarget)
 
-    // Switching to vendor_dlkm forces ACTIVE_ONLY and disallows BOTH_SLOTS
     vm.setFlashPartition(FlashPartition.VENDOR_DLKM)
     assertEquals(FlashSlotTarget.ACTIVE_ONLY, vm.uiState.value.flashSlotTarget)
     vm.setFlashSlotTarget(FlashSlotTarget.BOTH_SLOTS)
     assertEquals(FlashSlotTarget.ACTIVE_ONLY, vm.uiState.value.flashSlotTarget)
 
-    // Requesting flash with/without backup records the chosen mode cleanly
     vm.loadParsedDocument(
       (McupmParser.parse("mcupm.img", buildStockMcupm()) as ParseResult.Success).document,
     )
@@ -103,17 +137,33 @@ class OppEditorViewModelTest {
     assertTrue(vm.uiState.value.showFlashConfirmDialog)
     vm.dismissFlashConfirmDialog()
 
-    // Switching to vendor_dlkm without an image triggers English error dialog
     vm.setFlashPartition(FlashPartition.VENDOR_DLKM)
     vm.requestFlashConfirm(withBackup = false)
     assertEquals("No image selected", vm.uiState.value.errorDialog?.title)
     vm.dismissErrorDialog()
 
-    // Vendor image is rejected while mcupm and vendor_dlkm images are accepted
+    // Selecting a backup stages restore source and opens confirmation dialog
+    val backup =
+      BackupFileInfo(
+        fileName = "mcupm_a_backup_20261203_100000.img",
+        fullPath = "/sdcard/Download/OPP_Editor_Backup/mcupm_a_backup_20261203_100000.img",
+        sizeBytes = 126_976L,
+        partitionHint = FlashPartition.MCUPM,
+      )
+    vm.selectBackupForRestore(backup)
+    assertEquals(FlashPartition.MCUPM, vm.uiState.value.flashPartition)
+    assertEquals(backup.fullPath, vm.uiState.value.flashSelectedBackupPath)
+    assertFalse(vm.uiState.value.pendingFlashWithBackup)
+    assertTrue(vm.uiState.value.showFlashConfirmDialog)
+    vm.dismissFlashConfirmDialog()
+
     assertNotNull(FlashPartition.validateImageFilename("vendor.img", FlashPartition.VENDOR_DLKM))
     assertNotNull(FlashPartition.validateImageFilename("vendor_a.img", FlashPartition.MCUPM))
     assertNull(FlashPartition.validateImageFilename("vendor_dlkm.img", FlashPartition.VENDOR_DLKM))
     assertNull(FlashPartition.validateImageFilename("mcupm.img", FlashPartition.MCUPM))
+
+    assertEquals("124.0 KB", Formatters.formatFileSize(126_976L))
+    assertEquals("-25 mV", Formatters.formatSignedDeltaMv(97_500L, 100_000L))
 
     val deviceInfo =
       DeviceSlotInfo(

@@ -15,10 +15,13 @@ import opp.editor.mt6789.binary.McupmParser
 import opp.editor.mt6789.binary.OppValidator
 import opp.editor.mt6789.data.DeviceSlotInfo
 import opp.editor.mt6789.data.FlashExecutionResult
+import opp.editor.mt6789.data.FlashSource
 import opp.editor.mt6789.data.RootFlasher
 import opp.editor.mt6789.data.SafFileIo
+import opp.editor.mt6789.model.BackupFileInfo
 import opp.editor.mt6789.model.CpuCluster
 import opp.editor.mt6789.model.FlashPartition
+import opp.editor.mt6789.model.FlashProgress
 import opp.editor.mt6789.model.FlashSlotTarget
 import opp.editor.mt6789.model.MainTab
 import opp.editor.mt6789.model.OppDocument
@@ -32,15 +35,14 @@ data class ErrorBannerState(
 )
 
 data class OppEditorUiState(
-  val selectedTab: MainTab = MainTab.CPU,
+  val selectedTab: MainTab = MainTab.HOME,
   val cpuDocument: OppDocument.CpuMcupmDocument? = null,
   val gpuDocument: OppDocument.GpuFreqDocument? = null,
   val selectedCpuCluster: CpuCluster = CpuCluster.LITTLE_CPU,
-  val gpuAutoVsram: Boolean = true,
-  val gpuEnterVoltAsEffective: Boolean = false,
   val cpuUndoStackSize: Int = 0,
   val gpuUndoStackSize: Int = 0,
   val isLoading: Boolean = false,
+  val isDumpingMcupm: Boolean = false,
   val isExporting: Boolean = false,
   val showExportWarningDialog: Boolean = false,
   val exportWarnings: List<String> = emptyList(),
@@ -51,9 +53,13 @@ data class OppEditorUiState(
   val flashSlotTarget: FlashSlotTarget = FlashSlotTarget.ACTIVE_ONLY,
   val flashUseEditorCpuDoc: Boolean = false,
   val flashPickedImageName: String? = null,
-  val flashPickedImageSizeBytes: Int? = null,
+  val flashPickedImageSizeBytes: Long? = null,
+  val flashSelectedBackupPath: String? = null,
+  val availableBackups: List<BackupFileInfo> = emptyList(),
+  val isLoadingBackups: Boolean = false,
   val pendingFlashWithBackup: Boolean = true,
   val isFlashing: Boolean = false,
+  val flashProgress: FlashProgress? = null,
   val showFlashConfirmDialog: Boolean = false,
   val showRebootAfterFlashDialog: Boolean = false,
   val lastFlashResult: FlashExecutionResult? = null,
@@ -63,6 +69,7 @@ data class OppEditorUiState(
   val document: OppDocument?
     get() =
       when (selectedTab) {
+        MainTab.HOME -> null
         MainTab.CPU -> cpuDocument
         MainTab.GPU -> gpuDocument
         MainTab.FLASHER -> null
@@ -71,6 +78,7 @@ data class OppEditorUiState(
   val undoStackSize: Int
     get() =
       when (selectedTab) {
+        MainTab.HOME -> 0
         MainTab.CPU -> cpuUndoStackSize
         MainTab.GPU -> gpuUndoStackSize
         MainTab.FLASHER -> 0
@@ -78,10 +86,12 @@ data class OppEditorUiState(
 
   val activeFlashSourceName: String?
     get() =
-      if (flashPartition == FlashPartition.MCUPM && flashUseEditorCpuDoc && cpuDocument != null) {
-        "${cpuDocument.fileName} (CPU Editor)"
-      } else {
-        flashPickedImageName
+      when {
+        flashPartition == FlashPartition.MCUPM && flashUseEditorCpuDoc && cpuDocument != null ->
+          "${cpuDocument.fileName} (CPU Editor)"
+        flashSelectedBackupPath != null && flashPickedImageName != null ->
+          "${flashPickedImageName} (Backup)"
+        else -> flashPickedImageName
       }
 }
 
@@ -92,21 +102,16 @@ class OppEditorViewModel : ViewModel() {
 
   private val cpuUndoStack = ArrayDeque<OppDocument.CpuMcupmDocument>()
   private val gpuUndoStack = ArrayDeque<OppDocument.GpuFreqDocument>()
-  private var pickedFlashBytes: ByteArray? = null
+  private var pickedFlashUri: Uri? = null
 
   fun selectTab(tab: MainTab) {
     _uiState.update { it.copy(selectedTab = tab) }
-    if (tab == MainTab.FLASHER && !_uiState.value.deviceSlotInfo.hasProbed) {
+    if ((tab == MainTab.FLASHER || tab == MainTab.HOME) && !_uiState.value.deviceSlotInfo.hasProbed) {
       probeFlashDevice()
     }
-  }
-
-  fun setGpuAutoVsram(enabled: Boolean) {
-    _uiState.update { it.copy(gpuAutoVsram = enabled) }
-  }
-
-  fun setGpuEnterVoltAsEffective(enabled: Boolean) {
-    _uiState.update { it.copy(gpuEnterVoltAsEffective = enabled) }
+    if (tab == MainTab.FLASHER && _uiState.value.deviceSlotInfo.isRootAvailable && _uiState.value.availableBackups.isEmpty()) {
+      refreshBackups()
+    }
   }
 
   fun openDocument(context: Context, uri: Uri, targetType: TargetFileType) {
@@ -148,6 +153,54 @@ class OppEditorViewModel : ViewModel() {
     }
   }
 
+  fun dumpMcupmFromRoot() {
+    if (_uiState.value.isDumpingMcupm) return
+    viewModelScope.launch {
+      _uiState.update { it.copy(isDumpingMcupm = true, errorDialog = null) }
+      val info =
+        if (_uiState.value.deviceSlotInfo.hasProbed) {
+          _uiState.value.deviceSlotInfo
+        } else {
+          RootFlasher.probeDevice().also { probed ->
+            _uiState.update { it.copy(deviceSlotInfo = probed) }
+          }
+        }
+      RootFlasher.dumpActiveMcupm(info).fold(
+        onSuccess = { (name, bytes) ->
+          when (val parsed = McupmParser.parse(name, bytes)) {
+            is ParseResult.Success -> {
+              _uiState.update { it.copy(isDumpingMcupm = false) }
+              loadParsedDocument(parsed.document)
+              _uiState.update {
+                it.copy(statusMessage = "Loaded active mcupm partition ($name)")
+              }
+            }
+            is ParseResult.Error -> {
+              _uiState.update {
+                it.copy(
+                  isDumpingMcupm = false,
+                  errorDialog = ErrorBannerState(parsed.title, parsed.detail),
+                )
+              }
+            }
+          }
+        },
+        onFailure = { err ->
+          _uiState.update {
+            it.copy(
+              isDumpingMcupm = false,
+              errorDialog =
+                ErrorBannerState(
+                  title = "Root dump failed",
+                  detail = err.message ?: "Unable to read mcupm partition.",
+                ),
+            )
+          }
+        },
+      )
+    }
+  }
+
   internal fun loadParsedDocument(document: OppDocument) {
     when (document) {
       is OppDocument.CpuMcupmDocument -> {
@@ -160,7 +213,10 @@ class OppEditorViewModel : ViewModel() {
             selectedCpuCluster = CpuCluster.LITTLE_CPU,
             cpuUndoStackSize = 0,
             flashUseEditorCpuDoc =
-              if (it.flashPartition == FlashPartition.MCUPM && pickedFlashBytes == null) {
+              if (it.flashPartition == FlashPartition.MCUPM &&
+                pickedFlashUri == null &&
+                it.flashSelectedBackupPath == null
+              ) {
                 true
               } else {
                 it.flashUseEditorCpuDoc
@@ -231,6 +287,35 @@ class OppEditorViewModel : ViewModel() {
       )
     }
     return null
+  }
+
+  fun applyBulkCpuVoltOffset(cluster: CpuCluster, deltaMv: Int) {
+    val doc = _uiState.value.cpuDocument ?: return
+    val delta10uV = deltaMv * 100
+    pushCpuUndo(doc)
+
+    val updatedTables =
+      doc.tables.map { tbl ->
+        if (tbl.cluster != cluster) {
+          tbl
+        } else {
+          val updatedEntries =
+            tbl.entries.map { entry ->
+              val nextVolt = (entry.volt + delta10uV).coerceIn(45_000, McupmCodec.MAX_VOLT_10UV)
+              entry.copy(volt = nextVolt)
+            }
+          tbl.copy(entries = updatedEntries)
+        }
+      }
+
+    val signLabel = if (deltaMv > 0) "+$deltaMv" else "$deltaMv"
+    _uiState.update {
+      it.copy(
+        cpuDocument = doc.copy(tables = updatedTables),
+        cpuUndoStackSize = cpuUndoStack.size,
+        statusMessage = "Applied $signLabel mV to all ${cluster.shortTitle} levels",
+      )
+    }
   }
 
   fun revertCpuEntry(cluster: CpuCluster, index: Int) {
@@ -304,6 +389,35 @@ class OppEditorViewModel : ViewModel() {
     return null
   }
 
+  fun applyBulkGpuVoltOffset(deltaMv: Int) {
+    val doc = _uiState.value.gpuDocument ?: return
+    val delta10uV = deltaMv * 100L
+    pushGpuUndo(doc)
+
+    val updatedEntries =
+      doc.entries.map { entry ->
+        val nextVolt =
+          (entry.volt + delta10uV).coerceIn(
+            OppValidator.GPU_CUSTOM_MIN_VOLT_10UV,
+            OppValidator.GPU_CUSTOM_MAX_VOLT_10UV,
+          )
+        val nextVsram = maxOf(entry.vsram, nextVolt).coerceIn(
+          OppValidator.GPU_CUSTOM_MIN_VOLT_10UV,
+          OppValidator.GPU_CUSTOM_MAX_VOLT_10UV,
+        )
+        entry.copy(volt = nextVolt, vsram = nextVsram)
+      }
+
+    val signLabel = if (deltaMv > 0) "+$deltaMv" else "$deltaMv"
+    _uiState.update {
+      it.copy(
+        gpuDocument = doc.copy(entries = updatedEntries),
+        gpuUndoStackSize = gpuUndoStack.size,
+        statusMessage = "Applied $signLabel mV to all GPU levels (VSRAM auto-clamped)",
+      )
+    }
+  }
+
   fun revertGpuEntry(index: Int) {
     val doc = _uiState.value.gpuDocument ?: return
     val target = doc.entries.getOrNull(index) ?: return
@@ -323,6 +437,7 @@ class OppEditorViewModel : ViewModel() {
 
   fun undo() {
     when (_uiState.value.selectedTab) {
+      MainTab.HOME -> Unit
       MainTab.CPU -> {
         val previous = cpuUndoStack.removeLastOrNull() ?: return
         _uiState.update {
@@ -401,7 +516,7 @@ class OppEditorViewModel : ViewModel() {
       if (currentTab == MainTab.GPU) FlashPartition.VENDOR_DLKM else FlashPartition.MCUPM
     setFlashPartition(partition)
     if (partition == FlashPartition.MCUPM && _uiState.value.cpuDocument != null) {
-      _uiState.update { it.copy(flashUseEditorCpuDoc = true) }
+      _uiState.update { it.copy(flashUseEditorCpuDoc = true, flashSelectedBackupPath = null) }
     }
     selectTab(MainTab.FLASHER)
   }
@@ -412,6 +527,24 @@ class OppEditorViewModel : ViewModel() {
       _uiState.update { it.copy(isProbingDevice = true) }
       val info = RootFlasher.probeDevice()
       _uiState.update { it.copy(isProbingDevice = false, deviceSlotInfo = info) }
+      if (info.isRootAvailable && _uiState.value.selectedTab == MainTab.FLASHER) {
+        refreshBackups()
+      }
+    }
+  }
+
+  fun refreshBackups() {
+    if (_uiState.value.isLoadingBackups) return
+    viewModelScope.launch {
+      _uiState.update { it.copy(isLoadingBackups = true) }
+      RootFlasher.listBackups().fold(
+        onSuccess = { backups ->
+          _uiState.update { it.copy(isLoadingBackups = false, availableBackups = backups) }
+        },
+        onFailure = {
+          _uiState.update { it.copy(isLoadingBackups = false) }
+        },
+      )
     }
   }
 
@@ -424,7 +557,7 @@ class OppEditorViewModel : ViewModel() {
           FlashPartition.validateImageFilename(it, partition) == null
         } ?: false
       if (!keepPicked) {
-        pickedFlashBytes = null
+        pickedFlashUri = null
       }
       val useEditorCpu =
         partition == FlashPartition.MCUPM &&
@@ -436,6 +569,7 @@ class OppEditorViewModel : ViewModel() {
         flashUseEditorCpuDoc = useEditorCpu,
         flashPickedImageName = if (keepPicked) state.flashPickedImageName else null,
         flashPickedImageSizeBytes = if (keepPicked) state.flashPickedImageSizeBytes else null,
+        flashSelectedBackupPath = if (keepPicked) state.flashSelectedBackupPath else null,
       )
     }
   }
@@ -449,12 +583,33 @@ class OppEditorViewModel : ViewModel() {
 
   fun useEditorCpuImageForFlash() {
     if (_uiState.value.cpuDocument != null) {
+      pickedFlashUri = null
       _uiState.update {
         it.copy(
           flashPartition = FlashPartition.MCUPM,
           flashUseEditorCpuDoc = true,
+          flashSelectedBackupPath = null,
         )
       }
+    }
+  }
+
+  fun selectBackupForRestore(backup: BackupFileInfo) {
+    val partition = backup.partitionHint ?: _uiState.value.flashPartition
+    val slotTarget =
+      if (partition.supportsBothSlots) _uiState.value.flashSlotTarget else FlashSlotTarget.ACTIVE_ONLY
+    pickedFlashUri = null
+    _uiState.update {
+      it.copy(
+        flashPartition = partition,
+        flashSlotTarget = slotTarget,
+        flashUseEditorCpuDoc = false,
+        flashPickedImageName = backup.fileName,
+        flashPickedImageSizeBytes = backup.sizeBytes,
+        flashSelectedBackupPath = backup.fullPath,
+        pendingFlashWithBackup = false,
+        showFlashConfirmDialog = true,
+      )
     }
   }
 
@@ -462,10 +617,10 @@ class OppEditorViewModel : ViewModel() {
     val partition = _uiState.value.flashPartition
     viewModelScope.launch {
       _uiState.update { it.copy(isLoading = true) }
-      SafFileIo.readUri(context, uri, "${partition.partitionName}.img").fold(
-        onSuccess = { loaded ->
+      SafFileIo.readFileMetadata(context, uri, "${partition.partitionName}.img").fold(
+        onSuccess = { meta ->
           val validationError =
-            FlashPartition.validateImageFilename(loaded.displayName, partition)
+            FlashPartition.validateImageFilename(meta.displayName, partition)
           if (validationError != null) {
             _uiState.update {
               it.copy(
@@ -478,13 +633,14 @@ class OppEditorViewModel : ViewModel() {
               )
             }
           } else {
-            pickedFlashBytes = loaded.bytes
+            pickedFlashUri = uri
             _uiState.update {
               it.copy(
                 isLoading = false,
                 flashUseEditorCpuDoc = false,
-                flashPickedImageName = loaded.displayName,
-                flashPickedImageSizeBytes = loaded.bytes.size,
+                flashSelectedBackupPath = null,
+                flashPickedImageName = meta.displayName,
+                flashPickedImageSizeBytes = meta.sizeBytes,
               )
             }
           }
@@ -522,7 +678,9 @@ class OppEditorViewModel : ViewModel() {
         }
         return
       }
-    } else if (pickedFlashBytes == null || (state.flashPickedImageSizeBytes ?: 0) <= 0) {
+    } else if ((pickedFlashUri == null && state.flashSelectedBackupPath == null) ||
+      (state.flashPickedImageSizeBytes ?: 0L) <= 0L
+    ) {
       _uiState.update {
         it.copy(
           errorDialog =
@@ -553,22 +711,34 @@ class OppEditorViewModel : ViewModel() {
       if (partition.supportsBothSlots) state.flashSlotTarget else FlashSlotTarget.ACTIVE_ONLY
     val createBackup = state.pendingFlashWithBackup
 
-    val sourceName: String
-    val imageBytes: ByteArray
-    if (partition == FlashPartition.MCUPM && state.flashUseEditorCpuDoc && state.cpuDocument != null) {
-      sourceName = state.cpuDocument.fileName
-      imageBytes = McupmParser.exportBytes(state.cpuDocument)
-    } else {
-      val bytes = pickedFlashBytes ?: return
-      sourceName = state.flashPickedImageName ?: "${partition.partitionName}.img"
-      imageBytes = bytes
-    }
+    val source: FlashSource =
+      when {
+        partition == FlashPartition.MCUPM && state.flashUseEditorCpuDoc && state.cpuDocument != null ->
+          FlashSource.Bytes(
+            fileName = state.cpuDocument.fileName,
+            bytes = McupmParser.exportBytes(state.cpuDocument),
+          )
+        state.flashSelectedBackupPath != null && state.flashPickedImageName != null ->
+          FlashSource.DeviceFile(
+            fileName = state.flashPickedImageName,
+            path = state.flashSelectedBackupPath,
+            sizeBytes = state.flashPickedImageSizeBytes ?: 0L,
+          )
+        pickedFlashUri != null ->
+          FlashSource.SafUri(
+            fileName = state.flashPickedImageName ?: "${partition.partitionName}.img",
+            uri = pickedFlashUri!!,
+            sizeBytes = state.flashPickedImageSizeBytes ?: 0L,
+          )
+        else -> return
+      }
 
     viewModelScope.launch {
       _uiState.update {
         it.copy(
           showFlashConfirmDialog = false,
           isFlashing = true,
+          flashProgress = FlashProgress(stage = "Initializing...", detail = source.fileName),
           lastFlashResult = null,
         )
       }
@@ -578,14 +748,17 @@ class OppEditorViewModel : ViewModel() {
           context = context,
           partition = partition,
           slotTarget = slotTarget,
-          imageBytes = imageBytes,
-          sourceFileName = sourceName,
+          source = source,
           createBackup = createBackup,
           deviceInfo = probedInfo,
+          onProgress = { progress ->
+            _uiState.update { current -> current.copy(flashProgress = progress) }
+          },
         )
       _uiState.update { current ->
         current.copy(
           isFlashing = false,
+          flashProgress = null,
           deviceSlotInfo = probedInfo,
           lastFlashResult = result,
           showRebootAfterFlashDialog = result.success,
@@ -600,6 +773,9 @@ class OppEditorViewModel : ViewModel() {
               null
             },
         )
+      }
+      if (createBackup && result.success) {
+        refreshBackups()
       }
     }
   }
@@ -702,7 +878,7 @@ class OppEditorViewModel : ViewModel() {
             it.copy(
               isExporting = false,
               statusMessage =
-                "Exported $exportedName (${bytesToWrite.size} bytes, ${doc.modifiedCount} rows patched)",
+                "Exported $exportedName (${Formatters.formatFileSize(bytesToWrite.size.toLong())}, ${doc.modifiedCount} rows patched)",
             )
           }
         },

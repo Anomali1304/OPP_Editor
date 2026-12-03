@@ -18,13 +18,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -57,87 +59,61 @@ import opp.editor.mt6789.util.Formatters
 fun CpuEditSheet(
   table: CpuOppTable,
   entry: CpuOppEntry,
+  canGoPrev: Boolean,
+  canGoNext: Boolean,
+  onNavigateIndex: (Int) -> Unit,
   onDismiss: () -> Unit,
-  onEditPreviousRow: () -> Unit,
   onSave: (freqMhz: Int, volt: Int, posdiv: Int) -> String?,
   onRevertRow: () -> Unit,
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+  val orig = remember(entry.originalWord0) { McupmCodec.decodeWord0(entry.originalWord0) }
+
+  var freqText by remember(entry.index) { mutableStateOf(entry.freqMhz.toString()) }
+  var voltMvText by remember(entry.index) { mutableStateOf(Formatters.formatMvValue(entry.volt)) }
+  var submitError by remember(entry.index) { mutableStateOf<String?>(null) }
+
+  val parsedFreq = freqText.toIntOrNull()
+  val parsedVolt10uV = Formatters.parseMvTo10uV(voltMvText)?.toInt()
+  val resolvedPosdiv =
+    if (parsedFreq == null || parsedFreq == entry.freqMhz) {
+      entry.posdiv.coerceIn(0, McupmCodec.MAX_POSDIV)
+    } else {
+      when {
+        parsedFreq >= 1500 -> 0
+        parsedFreq >= 800 -> 1
+        else -> 2
+      }
+    }
+
+  val liveValidation =
+    if (parsedFreq == null || parsedVolt10uV == null) {
+      "Enter valid Frequency (MHz) and Voltage (mV) values."
+    } else {
+      OppValidator.validateCpuEdit(table, entry.index, parsedFreq, parsedVolt10uV, resolvedPosdiv)
+        .errorMessage
+    }
+
+  val hasPendingChanges =
+    (parsedFreq != null && parsedFreq != entry.freqMhz) ||
+      (parsedVolt10uV != null && parsedVolt10uV != entry.volt)
+
+  fun navigateWithAutoSave(targetIndex: Int) {
+    if (hasPendingChanges && parsedFreq != null && parsedVolt10uV != null) {
+      val err = onSave(parsedFreq, parsedVolt10uV, resolvedPosdiv)
+      if (err != null) {
+        submitError = err
+        return
+      }
+    }
+    onNavigateIndex(targetIndex)
+  }
 
   ModalBottomSheet(
     onDismissRequest = onDismiss,
     sheetState = sheetState,
     shape = MaterialTheme.shapes.extraLarge,
   ) {
-    if (entry.isDup) {
-      Column(
-        modifier =
-          Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 24.dp, vertical = 8.dp)
-            .navigationBarsPadding(),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-      ) {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-          Icon(Icons.Rounded.Info, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-          Text(
-            text = "Level #${entry.index} (Mirror)",
-            style = MaterialTheme.typography.titleLarge,
-          )
-        }
-        Text(
-          text =
-            "The last level automatically mirrors Level #${table.entries.size - 2}. Edit Level #${table.entries.size - 2} to update both.",
-          style = MaterialTheme.typography.bodyMedium,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-          OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f)) {
-            Text("Close")
-          }
-          Button(
-            onClick = onEditPreviousRow,
-            modifier = Modifier.weight(1f).testTag("edit_mirrored_prev_button"),
-          ) {
-            Text("Edit #${table.entries.size - 2}")
-          }
-        }
-        Spacer(Modifier.height(12.dp))
-      }
-      return@ModalBottomSheet
-    }
-
-    var freqText by remember(entry.index) { mutableStateOf(entry.freqMhz.toString()) }
-    var voltMvText by remember(entry.index) { mutableStateOf(Formatters.formatMvValue(entry.volt)) }
-    var submitError by remember(entry.index) { mutableStateOf<String?>(null) }
-
-    val parsedFreq = freqText.toIntOrNull()
-    val parsedVolt10uV = Formatters.parseMvTo10uV(voltMvText)?.toInt()
-    val resolvedPosdiv =
-      if (parsedFreq == null || parsedFreq == entry.freqMhz) {
-        entry.posdiv.coerceIn(0, McupmCodec.MAX_POSDIV)
-      } else {
-        when {
-          parsedFreq >= 1500 -> 0
-          parsedFreq >= 800 -> 1
-          else -> 2
-        }
-      }
-
-    val liveValidation =
-      if (parsedFreq == null || parsedVolt10uV == null) {
-        "Enter valid Frequency (MHz) and Voltage (mV) values."
-      } else {
-        OppValidator.validateCpuEdit(table, entry.index, parsedFreq, parsedVolt10uV, resolvedPosdiv)
-          .errorMessage
-      }
-
     Column(
       modifier =
         Modifier
@@ -152,29 +128,54 @@ fun CpuEditSheet(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        Column {
+        Column(modifier = Modifier.weight(1f)) {
           Text(
             text = "${table.cluster.shortTitle} · #${entry.index}",
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.SemiBold,
           )
           Text(
-            text = "Original: ${entry.freqMhz} MHz · ${Formatters.formatMv(entry.volt)}",
+            text = "Original: ${orig.freqMhz} MHz · ${Formatters.formatMv(orig.volt)}",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
         }
-        if (entry.isModified) {
-          TextButton(
-            onClick = {
-              onRevertRow()
-              onDismiss()
-            },
-            modifier = Modifier.testTag("revert_row_button"),
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          FilledTonalIconButton(
+            onClick = { navigateWithAutoSave(entry.index - 1) },
+            enabled = canGoPrev && liveValidation == null,
+            modifier = Modifier.size(40.dp).testTag("cpu_sheet_prev_button"),
           ) {
-            Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(4.dp))
-            Text("Revert")
+            Icon(
+              Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+              contentDescription = "Previous level",
+            )
+          }
+          FilledTonalIconButton(
+            onClick = { navigateWithAutoSave(entry.index + 1) },
+            enabled = canGoNext && liveValidation == null,
+            modifier = Modifier.size(40.dp).testTag("cpu_sheet_next_button"),
+          ) {
+            Icon(
+              Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+              contentDescription = "Next level",
+            )
+          }
+          if (entry.isModified) {
+            TextButton(
+              onClick = {
+                onRevertRow()
+                onDismiss()
+              },
+              modifier = Modifier.testTag("revert_row_button"),
+            ) {
+              Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
+              Spacer(Modifier.width(4.dp))
+              Text("Revert")
+            }
           }
         }
       }
@@ -304,6 +305,9 @@ fun CpuEditSheet(
 fun GpuEditSheet(
   entries: List<GpuOppEntry>,
   entry: GpuOppEntry,
+  canGoPrev: Boolean,
+  canGoNext: Boolean,
+  onNavigateIndex: (Int) -> Unit,
   onDismiss: () -> Unit,
   onSave: (
     freqKhz: Long,
@@ -355,6 +359,29 @@ fun GpuEditSheet(
   val activeError = submitError ?: liveValidationResult.errorMessage
   val liveWarnings = if (activeError == null) liveValidationResult.warnings else emptyList()
 
+  val hasPendingChanges =
+    (parsedFreqKhz != null && parsedFreqKhz != entry.freqKhz) ||
+      (parsedVolt10uV != null && parsedVolt10uV != entry.volt) ||
+      (parsedVsram10uV != null && parsedVsram10uV != entry.vsram)
+
+  fun navigateWithAutoSave(targetIndex: Int) {
+    if (hasPendingChanges && parsedFreqKhz != null && parsedVolt10uV != null && parsedVsram10uV != null) {
+      val err =
+        onSave(
+          parsedFreqKhz,
+          parsedVolt10uV,
+          parsedVsram10uV,
+          resolvedPosdiv,
+          resolvedVaging,
+        )
+      if (err != null) {
+        submitError = err
+        return
+      }
+    }
+    onNavigateIndex(targetIndex)
+  }
+
   ModalBottomSheet(
     onDismissRequest = onDismiss,
     sheetState = sheetState,
@@ -374,7 +401,7 @@ fun GpuEditSheet(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        Column {
+        Column(modifier = Modifier.weight(1f)) {
           Text(
             text = "GPU · #${entry.index}",
             style = MaterialTheme.typography.titleLarge,
@@ -387,17 +414,42 @@ fun GpuEditSheet(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
         }
-        if (entry.isModified) {
-          TextButton(
-            onClick = {
-              onRevertRow()
-              onDismiss()
-            },
-            modifier = Modifier.testTag("revert_gpu_row_button"),
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          FilledTonalIconButton(
+            onClick = { navigateWithAutoSave(entry.index - 1) },
+            enabled = canGoPrev && activeError == null,
+            modifier = Modifier.size(40.dp).testTag("gpu_sheet_prev_button"),
           ) {
-            Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(4.dp))
-            Text("Revert")
+            Icon(
+              Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+              contentDescription = "Previous level",
+            )
+          }
+          FilledTonalIconButton(
+            onClick = { navigateWithAutoSave(entry.index + 1) },
+            enabled = canGoNext && activeError == null,
+            modifier = Modifier.size(40.dp).testTag("gpu_sheet_next_button"),
+          ) {
+            Icon(
+              Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+              contentDescription = "Next level",
+            )
+          }
+          if (entry.isModified) {
+            TextButton(
+              onClick = {
+                onRevertRow()
+                onDismiss()
+              },
+              modifier = Modifier.testTag("revert_gpu_row_button"),
+            ) {
+              Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
+              Spacer(Modifier.width(4.dp))
+              Text("Revert")
+            }
           }
         }
       }

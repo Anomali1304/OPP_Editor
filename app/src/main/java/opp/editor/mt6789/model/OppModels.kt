@@ -67,6 +67,17 @@ data class CpuOppTable(
   val entries: List<CpuOppEntry>,
   val anchorMatchedStock: Boolean,
 ) {
+  val visibleEntries: List<CpuOppEntry>
+    get() =
+      if (entries.size > 1 && entries.last().isDup) {
+        entries.dropLast(1)
+      } else {
+        entries
+      }
+
+  val visibleModifiedCount: Int
+    get() = visibleEntries.count { it.isModified }
+
   val modifiedCount: Int
     get() = entries.count { it.isModified }
 }
@@ -126,6 +137,9 @@ sealed interface OppDocument {
     override val targetType: TargetFileType = TargetFileType.MCUPM_IMG
     override val modifiedCount: Int
       get() = tables.sumOf { it.modifiedCount }
+
+    val visibleModifiedCount: Int
+      get() = tables.sumOf { it.visibleModifiedCount }
   }
 
   data class GpuFreqDocument(
@@ -150,9 +164,10 @@ sealed interface ParseResult {
 }
 
 enum class MainTab(val label: String) {
+  HOME("Home"),
   CPU("CPU"),
   GPU("GPU"),
-  FLASHER("Flasher"),
+  FLASHER("Flash"),
 }
 
 enum class FlashPartition(
@@ -165,7 +180,7 @@ enum class FlashPartition(
     partitionName = "mcupm",
     displayName = "mcupm",
     supportsBothSlots = true,
-    slotPolicyNote = "Supports active slot or both slots (A & B)",
+    slotPolicyNote = "Active slot or A & B",
   ),
   VENDOR_DLKM(
     partitionName = "vendor_dlkm",
@@ -205,3 +220,15 @@ enum class FlashSlotTarget(val label: String) {
   BOTH_SLOTS("Both slots (Slot A & B)"),
 }
 
+data class FlashProgress(
+  val stage: String,
+  val detail: String,
+  val fraction: Float? = null,
+)
+
+data class BackupFileInfo(
+  val fileName: String,
+  val fullPath: String,
+  val sizeBytes: Long,
+  val partitionHint: FlashPartition?,
+)

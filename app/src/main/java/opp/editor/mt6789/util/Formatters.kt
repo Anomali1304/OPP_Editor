@@ -12,12 +12,18 @@ object Formatters {
 
   fun formatMvValue(volt10uV: Long): String {
     val whole = volt10uV / 100L
-    val frac = volt10uV % 100L
+    val frac = kotlin.math.abs(volt10uV % 100L)
     return if (frac == 0L) {
       whole.toString()
     } else {
       String.format(Locale.US, "%.2f", volt10uV / 100.0).trimEnd('0').trimEnd('.')
     }
+  }
+
+  fun formatSignedDeltaMv(current10uV: Long, orig10uV: Long): String {
+    val diff = current10uV - orig10uV
+    val sign = if (diff >= 0) "+" else ""
+    return "$sign${formatMvValue(diff)} mV"
   }
 
   fun parseMvTo10uV(input: String): Long? {
@@ -60,6 +66,14 @@ object Formatters {
     val mhz = normalized.toDoubleOrNull() ?: return null
     if (!mhz.isFinite() || mhz < 0.0) return null
     return kotlin.math.round(mhz * 1000.0).toLong()
+  }
+
+  fun formatFileSize(bytes: Long): String {
+    return when {
+      bytes < 1024L -> "$bytes B"
+      bytes < 1024L * 1024L -> String.format(Locale.US, "%.1f KB", bytes / 1024.0)
+      else -> String.format(Locale.US, "%.2f MB", bytes / (1024.0 * 1024.0))
+    }
   }
 
   fun formatLeU32Bytes(word: Long): String {

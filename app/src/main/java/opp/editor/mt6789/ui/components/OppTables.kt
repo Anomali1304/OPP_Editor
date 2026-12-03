@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PrimaryTabRow
@@ -47,6 +48,7 @@ import androidx.compose.ui.unit.lerp
 import kotlin.math.abs
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import opp.editor.mt6789.binary.McupmCodec
 import opp.editor.mt6789.binary.OppValidator
 import opp.editor.mt6789.model.CpuCluster
 import opp.editor.mt6789.model.OppDocument
@@ -61,6 +63,7 @@ fun CpuOppTabContent(
   onEditingEntryChange: (Int?) -> Unit,
   onSelectCpuCluster: (CpuCluster) -> Unit,
   onUpdateCpuEntry: (CpuCluster, Int, Int, Int, Int) -> String?,
+  onApplyBulkCpuVoltOffset: (CpuCluster, Int) -> Unit,
   onRevertCpuEntry: (CpuCluster, Int) -> Unit,
 ) {
   val selectedIndex =
@@ -76,7 +79,7 @@ fun CpuOppTabContent(
     if (clusterPagerState.targetPage != selectedIndex) {
       clusterPagerState.animateScrollToPage(
         page = selectedIndex,
-        animationSpec = tween(durationMillis = 200),
+        animationSpec = tween(durationMillis = 180),
       )
     }
   }
@@ -93,7 +96,7 @@ fun CpuOppTabContent(
   }
 
   Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-    Column(modifier = Modifier.widthIn(max = 700.dp).fillMaxSize()) {
+    Column(modifier = Modifier.widthIn(max = 720.dp).fillMaxSize()) {
       PrimaryTabRow(
         selectedTabIndex = clusterPagerState.currentPage,
         indicator = {
@@ -123,7 +126,8 @@ fun CpuOppTabContent(
         },
       ) {
         document.tables.forEachIndexed { idx, table ->
-          val countSuffix = if (table.modifiedCount > 0) " (${table.modifiedCount})" else ""
+          val modCount = table.visibleModifiedCount
+          val countSuffix = if (modCount > 0) " ($modCount)" else ""
           Tab(
             selected = clusterPagerState.currentPage == idx,
             onClick = {
@@ -131,7 +135,7 @@ fun CpuOppTabContent(
               scope.launch {
                 clusterPagerState.animateScrollToPage(
                   page = idx,
-                  animationSpec = tween(durationMillis = 200),
+                  animationSpec = tween(durationMillis = 180),
                 )
               }
             },
@@ -153,29 +157,53 @@ fun CpuOppTabContent(
         modifier = Modifier.fillMaxSize(),
       ) { page ->
         val currentTable = document.tables[page]
+        val visibleRows = currentTable.visibleEntries
         val tabListState = rememberLazyListState()
         LazyColumn(
           state = tabListState,
-          contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 112.dp),
+          contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
           verticalArrangement = Arrangement.spacedBy(8.dp),
           modifier = Modifier.fillMaxSize(),
         ) {
           item(key = "cpu_summary_${currentTable.cluster.name}") {
             OppListSummaryBar(
-              levelCount = currentTable.entries.size,
-              modifiedCount = currentTable.modifiedCount,
+              levelCount = visibleRows.size,
+              modifiedCount = currentTable.visibleModifiedCount,
+              extraNote = "mirror row synced",
+            )
+          }
+
+          item(key = "cpu_bulk_offset_${currentTable.cluster.name}") {
+            QuickVoltageOffsetBar(
+              title = "All ${currentTable.cluster.shortTitle} Voltages",
+              onOffsetMv = { deltaMv -> onApplyBulkCpuVoltOffset(currentTable.cluster, deltaMv) },
             )
           }
 
           items(
-            items = currentTable.entries,
+            items = visibleRows,
             key = { "${currentTable.cluster.name}_${it.index}" },
           ) { entry ->
+            val orig = remember(entry.originalWord0) { McupmCodec.decodeWord0(entry.originalWord0) }
+            val subtitle =
+              if (entry.isModified) {
+                buildString {
+                  if (entry.freqMhz != orig.freqMhz) {
+                    append("Freq was ${orig.freqMhz} MHz")
+                  }
+                  if (entry.volt != orig.volt) {
+                    if (isNotEmpty()) append(" · ")
+                    append("Volt ${Formatters.formatSignedDeltaMv(entry.volt.toLong(), orig.volt.toLong())}")
+                  }
+                }.ifEmpty { null }
+              } else {
+                null
+              }
             OppLevelCard(
               index = entry.index,
               freqLabel = "${entry.freqMhz} MHz",
               voltLabel = Formatters.formatMv(entry.volt),
-              subtitle = if (entry.isDup) "Mirrors #${currentTable.entries.size - 2}" else null,
+              subtitle = subtitle,
               isModified = entry.isModified,
               hasWarning = false,
               testTag = "cpu_row_${entry.index}",
@@ -187,15 +215,19 @@ fun CpuOppTabContent(
     }
   }
 
-  val activeEntry = editingEntryIndex?.let { activeTable.entries.getOrNull(it) }
+  val visibleEntries = activeTable.visibleEntries
+  val activeEntry = editingEntryIndex?.let { idx -> visibleEntries.firstOrNull { it.index == idx } }
   if (activeEntry != null) {
+    val maxEditableIndex = visibleEntries.lastIndex.coerceAtLeast(0)
     CpuEditSheet(
       table = activeTable,
       entry = activeEntry,
-      onDismiss = { onEditingEntryChange(null) },
-      onEditPreviousRow = {
-        onEditingEntryChange((activeTable.entries.size - 2).coerceAtLeast(0))
+      canGoPrev = activeEntry.index > 0,
+      canGoNext = activeEntry.index < maxEditableIndex,
+      onNavigateIndex = { targetIdx ->
+        onEditingEntryChange(targetIdx.coerceIn(0, maxEditableIndex))
       },
+      onDismiss = { onEditingEntryChange(null) },
       onSave = { freq, volt, posdiv ->
         onUpdateCpuEntry(activeTable.cluster, activeEntry.index, freq, volt, posdiv)
       },
@@ -206,17 +238,13 @@ fun CpuOppTabContent(
   }
 }
 
-@Suppress("UNUSED_PARAMETER")
 @Composable
 fun GpuOppTabContent(
   document: OppDocument.GpuFreqDocument,
-  autoVsram: Boolean,
-  enterVoltAsEffective: Boolean,
-  onAutoVsramChange: (Boolean) -> Unit,
-  onEnterVoltAsEffectiveChange: (Boolean) -> Unit,
   editingEntryIndex: Int?,
   onEditingEntryChange: (Int?) -> Unit,
   onUpdateGpuEntry: (Int, Long, Long, Long, Long, Long) -> String?,
+  onApplyBulkGpuVoltOffset: (Int) -> Unit,
   onRevertGpuEntry: (Int) -> Unit,
 ) {
   val listState = rememberLazyListState()
@@ -224,9 +252,9 @@ fun GpuOppTabContent(
   Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
     LazyColumn(
       state = listState,
-      contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 112.dp),
+      contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
       verticalArrangement = Arrangement.spacedBy(8.dp),
-      modifier = Modifier.widthIn(max = 700.dp).fillMaxSize(),
+      modifier = Modifier.widthIn(max = 720.dp).fillMaxSize(),
     ) {
       item(key = "gpu_summary") {
         OppListSummaryBar(
@@ -235,18 +263,36 @@ fun GpuOppTabContent(
         )
       }
 
+      item(key = "gpu_bulk_offset") {
+        QuickVoltageOffsetBar(
+          title = "All GPU Voltages",
+          onOffsetMv = onApplyBulkGpuVoltOffset,
+        )
+      }
+
       items(
         items = document.entries,
         key = { "gpu_${it.index}" },
       ) { entry ->
-        val hasWarning = remember(entry) { OppValidator.collectGpuEntryWarnings(entry).isNotEmpty() }
+        val warnings = remember(entry) { OppValidator.collectGpuEntryWarnings(entry) }
+        val showWarning =
+          warnings.isNotEmpty() && (entry.isModified || entry.vsram < entry.volt)
+        val subtitle = buildString {
+          append("VSRAM ${Formatters.formatMv(entry.vsram)}")
+          if (entry.isModified && entry.volt != entry.origVolt) {
+            append(" · ${Formatters.formatSignedDeltaMv(entry.volt, entry.origVolt)}")
+          }
+          if (showWarning) {
+            append(" · ${warnings.first()}")
+          }
+        }
         OppLevelCard(
           index = entry.index,
           freqLabel = Formatters.formatKhzToMhz(entry.freqKhz),
           voltLabel = Formatters.formatMv(entry.volt),
-          subtitle = "VSRAM ${Formatters.formatMv(entry.vsram)}",
+          subtitle = subtitle,
           isModified = entry.isModified,
-          hasWarning = hasWarning,
+          hasWarning = showWarning,
           testTag = "gpu_row_${entry.index}",
           onClick = { onEditingEntryChange(entry.index) },
         )
@@ -256,9 +302,15 @@ fun GpuOppTabContent(
 
   val activeGpuEntry = editingEntryIndex?.let { document.entries.getOrNull(it) }
   if (activeGpuEntry != null) {
+    val maxIdx = document.entries.lastIndex.coerceAtLeast(0)
     GpuEditSheet(
       entries = document.entries,
       entry = activeGpuEntry,
+      canGoPrev = activeGpuEntry.index > 0,
+      canGoNext = activeGpuEntry.index < maxIdx,
+      onNavigateIndex = { targetIdx ->
+        onEditingEntryChange(targetIdx.coerceIn(0, maxIdx))
+      },
       onDismiss = { onEditingEntryChange(null) },
       onSave = { freqKhz, volt, vsram, posdiv, vaging ->
         onUpdateGpuEntry(
@@ -278,17 +330,73 @@ fun GpuOppTabContent(
 }
 
 @Composable
+private fun QuickVoltageOffsetBar(
+  title: String,
+  onOffsetMv: (Int) -> Unit,
+) {
+  Surface(
+    color = MaterialTheme.colorScheme.surfaceContainer,
+    shape = RoundedCornerShape(16.dp),
+    modifier = Modifier.fillMaxWidth(),
+  ) {
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text(
+          text = title,
+          style = MaterialTheme.typography.labelLarge,
+          fontWeight = FontWeight.SemiBold,
+        )
+        Text(
+          text = "Bulk step (mV)",
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        listOf(-25, -10, 10, 25).forEach { deltaMv ->
+          val label = if (deltaMv > 0) "+$deltaMv" else "$deltaMv"
+          FilledTonalButton(
+            onClick = { onOffsetMv(deltaMv) },
+            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+            modifier =
+              Modifier
+                .weight(1f)
+                .heightIn(min = 42.dp)
+                .testTag("bulk_offset_${deltaMv}"),
+          ) {
+            Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
 private fun OppListSummaryBar(
   levelCount: Int,
   modifiedCount: Int,
+  extraNote: String? = null,
 ) {
   Row(
     modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
     horizontalArrangement = Arrangement.SpaceBetween,
     verticalAlignment = Alignment.CenterVertically,
   ) {
+    val leftText =
+      if (extraNote != null) "$levelCount levels · $extraNote" else "$levelCount levels"
     Text(
-      text = "$levelCount levels",
+      text = leftText,
       style = MaterialTheme.typography.labelLarge,
       color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -298,7 +406,7 @@ private fun OppListSummaryBar(
         shape = RoundedCornerShape(8.dp),
       ) {
         Text(
-          text = "$modifiedCount modified",
+          text = "$modifiedCount edited",
           style = MaterialTheme.typography.labelSmall,
           fontWeight = FontWeight.SemiBold,
           color = MaterialTheme.colorScheme.onTertiaryContainer,
@@ -307,7 +415,7 @@ private fun OppListSummaryBar(
       }
     } else {
       Text(
-        text = "Tap any level to edit",
+        text = "Tap a level to edit",
         style = MaterialTheme.typography.labelMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
@@ -429,8 +537,13 @@ private fun OppLevelCard(
           Text(
             text = subtitle,
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
+            color =
+              if (hasWarning) {
+                MaterialTheme.colorScheme.error
+              } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+              },
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
           )
         }

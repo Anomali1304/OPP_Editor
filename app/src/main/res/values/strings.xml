@@ -1,3 +1,21 @@
 <resources>
     <string name="app_name">OPP Editor</string>
+    <string name="app_subtitle">MT6789 CPU &amp; GPU tuner</string>
+    <string name="tab_home">Home</string>
+    <string name="tab_cpu">CPU</string>
+    <string name="tab_gpu">GPU</string>
+    <string name="tab_flash">Flash</string>
+    <string name="action_open_file">Open File</string>
+    <string name="action_dump_root">Dump via Root</string>
+    <string name="action_export">Export</string>
+    <string name="action_undo">Undo</string>
+    <string name="action_reset">Reset</string>
+    <string name="action_flash">Flash</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_save">Save</string>
+    <string name="action_revert">Revert</string>
+    <string name="dialog_export_title">Export patched binary</string>
+    <string name="dialog_export_body">Save a patched copy of this file. Wrong frequency or voltage values can cause instability or a bootloop, so keep a partition backup handy.</string>
+    <string name="dialog_reset_title">Reset to original?</string>
+    <string name="dialog_flash_complete_title">Flash Complete</string>
 </resources>

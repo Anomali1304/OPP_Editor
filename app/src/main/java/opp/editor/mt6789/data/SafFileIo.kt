@@ -3,12 +3,18 @@ package opp.editor.mt6789.data
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import java.io.InputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 data class LoadedSafFile(
   val displayName: String,
   val bytes: ByteArray,
+)
+
+data class SafFileMetadata(
+  val displayName: String,
+  val sizeBytes: Long,
 )
 
 object SafFileIo {
@@ -28,6 +34,61 @@ object SafFileIo {
         LoadedSafFile(displayName = displayName, bytes = bytes)
       }
     }
+
+  suspend fun readFileMetadata(
+    context: Context,
+    uri: Uri,
+    fallbackName: String,
+  ): Result<SafFileMetadata> =
+    withContext(Dispatchers.IO) {
+      runCatching {
+        val resolver = context.contentResolver
+        var displayName = fallbackName
+        var sizeBytes = -1L
+
+        resolver.query(
+          uri,
+          arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+          null,
+          null,
+          null,
+        )?.use { cursor ->
+          if (cursor.moveToFirst()) {
+            val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (nameIdx >= 0) {
+              cursor.getString(nameIdx)?.takeIf { it.isNotBlank() }?.let { displayName = it }
+            }
+            val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+            if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
+              sizeBytes = cursor.getLong(sizeIdx)
+            }
+          }
+        }
+
+        if (sizeBytes < 0L) {
+          sizeBytes =
+            resolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
+        }
+        if (sizeBytes < 0L) {
+          sizeBytes =
+            resolver.openInputStream(uri)?.use { stream ->
+              val buf = ByteArray(16 * 1024)
+              var total = 0L
+              while (true) {
+                val read = stream.read(buf)
+                if (read <= 0) break
+                total += read
+              }
+              total
+            } ?: error("Unable to open selected file.")
+        }
+
+        SafFileMetadata(displayName = displayName, sizeBytes = sizeBytes)
+      }
+    }
+
+  fun openInputStream(context: Context, uri: Uri): InputStream? =
+    context.contentResolver.openInputStream(uri)
 
   suspend fun writeUri(
     context: Context,
