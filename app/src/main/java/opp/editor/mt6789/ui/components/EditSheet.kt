@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -51,9 +52,11 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import opp.editor.mt6789.binary.McupmCodec
 import opp.editor.mt6789.binary.OppValidator
+import opp.editor.mt6789.binary.ValidationResult
 import opp.editor.mt6789.model.CpuOppEntry
 import opp.editor.mt6789.model.CpuOppTable
 import opp.editor.mt6789.model.GpuOppEntry
+import opp.editor.mt6789.ui.theme.AppMonoFont
 import opp.editor.mt6789.util.Formatters
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -77,7 +80,8 @@ fun CpuEditSheet(
   var submitError by remember(entry.index) { mutableStateOf<String?>(null) }
 
   val parsedFreq = freqText.toIntOrNull()
-  val parsedVolt10uV = Formatters.parseMvTo10uV(voltMvText)?.toInt()
+  val rawVolt10uV = Formatters.parseMvTo10uV(voltMvText)?.toInt()
+  val parsedVolt10uV = rawVolt10uV?.let { OppValidator.roundVoltStep(it) }
   val resolvedPosdiv =
     if (parsedFreq == null || parsedFreq == entry.freqMhz) {
       entry.posdiv.coerceIn(0, McupmCodec.MAX_POSDIV)
@@ -194,51 +198,13 @@ fun CpuEditSheet(
         }
       }
 
-      Surface(
-        color =
-          if (syncEnabled) {
-            MaterialTheme.colorScheme.secondaryContainer
-          } else {
-            MaterialTheme.colorScheme.surfaceContainerHigh
-          },
-        shape = RoundedCornerShape(16.dp),
-        modifier = Modifier.fillMaxWidth(),
-      ) {
-        Row(
-          modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-          Column(modifier = Modifier.weight(1f)) {
-            Text(
-              text = "Sync Levels",
-              style = MaterialTheme.typography.titleSmall,
-              fontWeight = FontWeight.SemiBold,
-              color =
-                if (syncEnabled) {
-                  MaterialTheme.colorScheme.onSecondaryContainer
-                } else {
-                  MaterialTheme.colorScheme.onSurface
-                },
-            )
-            Text(
-              text = if (syncEnabled) "Shift other levels proportionally" else "Edit this level only",
-              style = MaterialTheme.typography.bodySmall,
-              color =
-                if (syncEnabled) {
-                  MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
-                } else {
-                  MaterialTheme.colorScheme.onSurfaceVariant
-                },
-            )
-          }
-          Switch(
-            checked = syncEnabled,
-            onCheckedChange = { syncEnabled = it },
-            modifier = Modifier.testTag("cpu_sync_switch"),
-          )
-        }
-      }
+      SheetToggleSurface(
+        title = "Sync Levels",
+        subtitle = if (syncEnabled) "Shift other levels proportionally" else "Edit this level only",
+        checked = syncEnabled,
+        onCheckedChange = { syncEnabled = it },
+        testTag = "cpu_sync_switch",
+      )
 
       OutlinedTextField(
         value = freqText,
@@ -276,6 +242,12 @@ fun CpuEditSheet(
         },
         label = { Text("Voltage (mV)") },
         suffix = { Text("mV") },
+        supportingText =
+          if (rawVolt10uV != null && parsedVolt10uV != null && rawVolt10uV != parsedVolt10uV) {
+            { Text("Rounds to ${Formatters.formatMv(parsedVolt10uV)} (6.25 mV step)") }
+          } else {
+            null
+          },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
         singleLine = true,
         modifier = Modifier.fillMaxWidth().testTag("cpu_volt_input"),
@@ -286,7 +258,8 @@ fun CpuEditSheet(
           FilledTonalButton(
             onClick = {
               val cur10uV = Formatters.parseMvTo10uV(voltMvText) ?: entry.volt.toLong()
-              val next10uV = (cur10uV + delta10uV).coerceIn(100L, maxVolt.toLong())
+              val next10uV =
+                OppValidator.roundVoltStep((cur10uV + delta10uV).coerceIn(625L, maxVolt.toLong()))
               voltMvText = Formatters.formatMvValue(next10uV)
               submitError = null
             },
@@ -297,6 +270,29 @@ fun CpuEditSheet(
               style = MaterialTheme.typography.labelMedium,
             )
           }
+        }
+      }
+
+      Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Column(
+          modifier = Modifier.padding(12.dp),
+          verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          Text(
+            text = "Offset ${Formatters.formatHexOffset(entry.fileOffset)} · posdiv $resolvedPosdiv",
+            style = MaterialTheme.typography.labelSmall.copy(fontFamily = AppMonoFont),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          Text(
+            text =
+              "Power (RO): ${Formatters.formatHex32(entry.pwrA)} · ${Formatters.formatHex32(entry.pwrB)}",
+            style = MaterialTheme.typography.labelSmall.copy(fontFamily = AppMonoFont),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
         }
       }
 
@@ -390,41 +386,81 @@ fun GpuEditSheet(
   var vsramMvText by remember(entry.index) {
     mutableStateOf(Formatters.formatMvValue(entry.vsram))
   }
+  var posdivText by remember(entry.index) {
+    mutableStateOf(entry.posdiv.toString())
+  }
+  var vagingMvText by remember(entry.index) {
+    mutableStateOf(Formatters.formatMvValue(entry.vaging))
+  }
   var syncEnabled by remember(entry.index) { mutableStateOf(false) }
+  var autoVsram by remember(entry.index) { mutableStateOf(true) }
+  var enterVoltAsEffective by remember(entry.index) { mutableStateOf(false) }
   var submitError by remember(entry.index) { mutableStateOf<String?>(null) }
 
   val parsedFreqKhz = Formatters.parseMhzToKhz(freqMhzText)
-  val parsedVolt10uV = Formatters.parseMvTo10uV(voltMvText)
-  val parsedVsram10uV = Formatters.parseMvTo10uV(vsramMvText)
-  val resolvedPosdiv = entry.origPosdiv
-  val resolvedVaging = entry.origVaging
+  val parsedPosdiv = posdivText.toLongOrNull()
+  val parsedVaging10uV = Formatters.parseMvTo10uV(vagingMvText)
+
+  val rawTypedVolt10uV = Formatters.parseMvTo10uV(voltMvText)
+  val roundedTypedVolt10uV = rawTypedVolt10uV?.let { OppValidator.roundVoltStep(it) }
+  val storedVolt10uV =
+    if (roundedTypedVolt10uV != null && parsedVaging10uV != null) {
+      if (enterVoltAsEffective) {
+        OppValidator.roundVoltStep(roundedTypedVolt10uV + parsedVaging10uV)
+      } else {
+        roundedTypedVolt10uV
+      }
+    } else {
+      null
+    }
+
+  val rawVsram10uV = Formatters.parseMvTo10uV(vsramMvText)
+  val parsedVsram10uV = rawVsram10uV?.let { OppValidator.roundVoltStep(it) }
+
+  fun syncAutoVsramForStoredVolt(nextStoredVolt: Long) {
+    if (autoVsram) {
+      vsramMvText = Formatters.formatMvValue(maxOf(nextStoredVolt, 75_000L))
+    }
+  }
 
   val liveValidationResult =
-    if (parsedFreqKhz == null || parsedVolt10uV == null || parsedVsram10uV == null) {
-      opp.editor.mt6789.binary.ValidationResult(
+    if (
+      parsedFreqKhz == null ||
+        storedVolt10uV == null ||
+        parsedVsram10uV == null ||
+        parsedPosdiv == null ||
+        parsedVaging10uV == null
+    ) {
+      ValidationResult(
         false,
-        "Enter valid Frequency (MHz), Voltage (mV), and VSRAM (mV) values.",
+        "Enter valid Frequency, Voltage, VSRAM, posdiv, and vaging values.",
       )
     } else if (syncEnabled) {
       if (parsedFreqKhz !in OppValidator.GPU_CUSTOM_MIN_FREQ_KHZ..OppValidator.GPU_CUSTOM_MAX_FREQ_KHZ) {
-        opp.editor.mt6789.binary.ValidationResult(
+        ValidationResult(
           false,
           "Frequency is outside range (${Formatters.formatKhzToMhz(OppValidator.GPU_CUSTOM_MIN_FREQ_KHZ)}–${Formatters.formatKhzToMhz(OppValidator.GPU_CUSTOM_MAX_FREQ_KHZ)}).",
         )
-      } else if (parsedVolt10uV !in OppValidator.GPU_CUSTOM_MIN_VOLT_10UV..OppValidator.GPU_CUSTOM_MAX_VOLT_10UV) {
-        opp.editor.mt6789.binary.ValidationResult(
+      } else if (storedVolt10uV !in OppValidator.GPU_CUSTOM_MIN_VOLT_10UV..OppValidator.GPU_CUSTOM_MAX_VOLT_10UV) {
+        ValidationResult(
           false,
           "Voltage is outside range (${Formatters.formatMv(OppValidator.GPU_CUSTOM_MIN_VOLT_10UV)}–${Formatters.formatMv(OppValidator.GPU_CUSTOM_MAX_VOLT_10UV)}).",
         )
       } else if (parsedVsram10uV !in OppValidator.GPU_CUSTOM_MIN_VOLT_10UV..OppValidator.GPU_CUSTOM_MAX_VOLT_10UV) {
-        opp.editor.mt6789.binary.ValidationResult(
+        ValidationResult(
           false,
           "VSRAM is outside range (${Formatters.formatMv(OppValidator.GPU_CUSTOM_MIN_VOLT_10UV)}–${Formatters.formatMv(OppValidator.GPU_CUSTOM_MAX_VOLT_10UV)}).",
         )
       } else {
-        opp.editor.mt6789.binary.ValidationResult(
+        ValidationResult(
           isValid = true,
-          warnings = OppValidator.collectGpuWarnings(parsedFreqKhz, parsedVolt10uV, parsedVsram10uV),
+          warnings =
+            OppValidator.collectGpuWarnings(
+              freqKhz = parsedFreqKhz,
+              volt = storedVolt10uV,
+              vsram = parsedVsram10uV,
+              nextRowVolt = entries.getOrNull(entry.index + 1)?.volt,
+            ),
         )
       }
     } else {
@@ -432,10 +468,10 @@ fun GpuEditSheet(
         entries = entries,
         index = entry.index,
         freqKhz = parsedFreqKhz,
-        volt = parsedVolt10uV,
+        volt = storedVolt10uV,
         vsram = parsedVsram10uV,
-        posdiv = resolvedPosdiv,
-        vaging = resolvedVaging,
+        posdiv = parsedPosdiv,
+        vaging = parsedVaging10uV,
         power = entry.origPower,
       )
     }
@@ -445,18 +481,27 @@ fun GpuEditSheet(
 
   val hasPendingChanges =
     (parsedFreqKhz != null && parsedFreqKhz != entry.freqKhz) ||
-      (parsedVolt10uV != null && parsedVolt10uV != entry.volt) ||
-      (parsedVsram10uV != null && parsedVsram10uV != entry.vsram)
+      (storedVolt10uV != null && storedVolt10uV != entry.volt) ||
+      (parsedVsram10uV != null && parsedVsram10uV != entry.vsram) ||
+      (parsedPosdiv != null && parsedPosdiv != entry.posdiv) ||
+      (parsedVaging10uV != null && parsedVaging10uV != entry.vaging)
 
   fun navigateWithAutoSave(targetIndex: Int) {
-    if (hasPendingChanges && parsedFreqKhz != null && parsedVolt10uV != null && parsedVsram10uV != null) {
+    if (
+      hasPendingChanges &&
+        parsedFreqKhz != null &&
+        storedVolt10uV != null &&
+        parsedVsram10uV != null &&
+        parsedPosdiv != null &&
+        parsedVaging10uV != null
+    ) {
       val err =
         onSave(
           parsedFreqKhz,
-          parsedVolt10uV,
+          storedVolt10uV,
           parsedVsram10uV,
-          resolvedPosdiv,
-          resolvedVaging,
+          parsedPosdiv,
+          parsedVaging10uV,
           syncEnabled,
         )
       if (err != null) {
@@ -479,7 +524,7 @@ fun GpuEditSheet(
           .verticalScroll(rememberScrollState())
           .padding(horizontal = 24.dp, vertical = 8.dp)
           .navigationBarsPadding(),
-      verticalArrangement = Arrangement.spacedBy(14.dp),
+      verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
       Row(
         modifier = Modifier.fillMaxWidth(),
@@ -539,51 +584,47 @@ fun GpuEditSheet(
         }
       }
 
-      Surface(
-        color =
-          if (syncEnabled) {
-            MaterialTheme.colorScheme.secondaryContainer
-          } else {
-            MaterialTheme.colorScheme.surfaceContainerHigh
-          },
-        shape = RoundedCornerShape(16.dp),
-        modifier = Modifier.fillMaxWidth(),
-      ) {
-        Row(
-          modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-          Column(modifier = Modifier.weight(1f)) {
-            Text(
-              text = "Sync Levels",
-              style = MaterialTheme.typography.titleSmall,
-              fontWeight = FontWeight.SemiBold,
-              color =
-                if (syncEnabled) {
-                  MaterialTheme.colorScheme.onSecondaryContainer
-                } else {
-                  MaterialTheme.colorScheme.onSurface
-                },
-            )
-            Text(
-              text = if (syncEnabled) "Shift other levels proportionally" else "Edit this level only",
-              style = MaterialTheme.typography.bodySmall,
-              color =
-                if (syncEnabled) {
-                  MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
-                } else {
-                  MaterialTheme.colorScheme.onSurfaceVariant
-                },
-            )
+      SheetToggleSurface(
+        title = "Sync Levels",
+        subtitle = if (syncEnabled) "Shift other levels proportionally" else "Edit this level only",
+        checked = syncEnabled,
+        onCheckedChange = { syncEnabled = it },
+        testTag = "gpu_sync_switch",
+      )
+
+      SheetToggleSurface(
+        title = "Auto vsram",
+        subtitle = "Set VSRAM = max(volt, 750 mV) when volt changes",
+        checked = autoVsram,
+        onCheckedChange = { checked ->
+          autoVsram = checked
+          if (checked && storedVolt10uV != null) {
+            vsramMvText = Formatters.formatMvValue(maxOf(storedVolt10uV, 75_000L))
           }
-          Switch(
-            checked = syncEnabled,
-            onCheckedChange = { syncEnabled = it },
-            modifier = Modifier.testTag("gpu_sync_switch"),
-          )
-        }
-      }
+        },
+        testTag = "gpu_auto_vsram_switch",
+      )
+
+      SheetToggleSurface(
+        title = "Enter volt as effective",
+        subtitle = "Stored volt = typed + vaging",
+        checked = enterVoltAsEffective,
+        onCheckedChange = { nextEffective ->
+          val vaging = parsedVaging10uV ?: entry.vaging
+          val curTyped = Formatters.parseMvTo10uV(voltMvText)
+          if (curTyped != null) {
+            val converted =
+              if (nextEffective) {
+                (curTyped - vaging).coerceAtLeast(0L)
+              } else {
+                curTyped + vaging
+              }
+            voltMvText = Formatters.formatMvValue(converted)
+          }
+          enterVoltAsEffective = nextEffective
+        },
+        testTag = "gpu_effective_volt_switch",
+      )
 
       OutlinedTextField(
         value = freqMhzText,
@@ -593,6 +634,7 @@ fun GpuEditSheet(
         },
         label = { Text("Frequency (MHz)") },
         suffix = { Text("MHz") },
+        supportingText = parsedFreqKhz?.let { { Text("$it kHz") } },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
         singleLine = true,
         modifier = Modifier.fillMaxWidth().testTag("gpu_freq_input"),
@@ -603,7 +645,11 @@ fun GpuEditSheet(
           FilledTonalButton(
             onClick = {
               val curKhz = Formatters.parseMhzToKhz(freqMhzText) ?: entry.freqKhz
-              val nextKhz = (curKhz + deltaMhz * 1000L).coerceIn(OppValidator.GPU_CUSTOM_MIN_FREQ_KHZ, OppValidator.GPU_CUSTOM_MAX_FREQ_KHZ)
+              val nextKhz =
+                (curKhz + deltaMhz * 1000L).coerceIn(
+                  OppValidator.GPU_CUSTOM_MIN_FREQ_KHZ,
+                  OppValidator.GPU_CUSTOM_MAX_FREQ_KHZ,
+                )
               freqMhzText = Formatters.formatMhzValueFromKhz(nextKhz)
               submitError = null
             },
@@ -619,12 +665,28 @@ fun GpuEditSheet(
 
       OutlinedTextField(
         value = voltMvText,
-        onValueChange = {
-          voltMvText = sanitizeDecimalInput(it)
+        onValueChange = { nextText ->
+          voltMvText = sanitizeDecimalInput(nextText)
           submitError = null
+          val nextRaw = Formatters.parseMvTo10uV(voltMvText)?.let { OppValidator.roundVoltStep(it) }
+          val vaging = parsedVaging10uV ?: entry.vaging
+          if (nextRaw != null) {
+            val nextStored = if (enterVoltAsEffective) nextRaw + vaging else nextRaw
+            syncAutoVsramForStoredVolt(nextStored)
+          }
         },
-        label = { Text("Voltage (mV)") },
+        label = { Text(if (enterVoltAsEffective) "Effective Voltage (mV)" else "Voltage (mV)") },
         suffix = { Text("mV") },
+        supportingText =
+          when {
+            rawTypedVolt10uV != null && roundedTypedVolt10uV != null && rawTypedVolt10uV != roundedTypedVolt10uV -> {
+              { Text("Rounds to ${Formatters.formatMv(roundedTypedVolt10uV)} (6.25 mV step)") }
+            }
+            enterVoltAsEffective && storedVolt10uV != null -> {
+              { Text("Stored volt: ${Formatters.formatMv(storedVolt10uV)}") }
+            }
+            else -> null
+          },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
         singleLine = true,
         modifier = Modifier.fillMaxWidth().testTag("gpu_volt_input"),
@@ -634,9 +696,25 @@ fun GpuEditSheet(
         listOf(-1250L to "-12.5", -625L to "-6.25", 625L to "+6.25", 1250L to "+12.5").forEach { (delta10uV, label) ->
           FilledTonalButton(
             onClick = {
-              val cur10uV = Formatters.parseMvTo10uV(voltMvText) ?: entry.volt
-              val next10uV = (cur10uV + delta10uV).coerceIn(OppValidator.GPU_CUSTOM_MIN_VOLT_10UV, OppValidator.GPU_CUSTOM_MAX_VOLT_10UV)
-              voltMvText = Formatters.formatMvValue(next10uV)
+              val vaging = parsedVaging10uV ?: entry.vaging
+              val curTyped = Formatters.parseMvTo10uV(voltMvText)
+                ?: if (enterVoltAsEffective) (entry.volt - vaging).coerceAtLeast(0L) else entry.volt
+              val minTyped =
+                if (enterVoltAsEffective) {
+                  (OppValidator.GPU_CUSTOM_MIN_VOLT_10UV - vaging).coerceAtLeast(0L)
+                } else {
+                  OppValidator.GPU_CUSTOM_MIN_VOLT_10UV
+                }
+              val maxTyped =
+                if (enterVoltAsEffective) {
+                  OppValidator.GPU_CUSTOM_MAX_VOLT_10UV - vaging
+                } else {
+                  OppValidator.GPU_CUSTOM_MAX_VOLT_10UV
+                }
+              val nextTyped = OppValidator.roundVoltStep((curTyped + delta10uV).coerceIn(minTyped, maxTyped))
+              voltMvText = Formatters.formatMvValue(nextTyped)
+              val nextStored = if (enterVoltAsEffective) nextTyped + vaging else nextTyped
+              syncAutoVsramForStoredVolt(nextStored)
               submitError = null
             },
             modifier = Modifier.weight(1f),
@@ -657,6 +735,12 @@ fun GpuEditSheet(
         },
         label = { Text("VSRAM (mV)") },
         suffix = { Text("mV") },
+        supportingText =
+          if (rawVsram10uV != null && parsedVsram10uV != null && rawVsram10uV != parsedVsram10uV) {
+            { Text("Rounds to ${Formatters.formatMv(parsedVsram10uV)} (6.25 mV step)") }
+          } else {
+            null
+          },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
         singleLine = true,
         modifier = Modifier.fillMaxWidth().testTag("gpu_vsram_input"),
@@ -667,7 +751,13 @@ fun GpuEditSheet(
           FilledTonalButton(
             onClick = {
               val cur10uV = Formatters.parseMvTo10uV(vsramMvText) ?: entry.vsram
-              val next10uV = (cur10uV + delta10uV).coerceIn(OppValidator.GPU_CUSTOM_MIN_VOLT_10UV, OppValidator.GPU_CUSTOM_MAX_VOLT_10UV)
+              val next10uV =
+                OppValidator.roundVoltStep(
+                  (cur10uV + delta10uV).coerceIn(
+                    OppValidator.GPU_CUSTOM_MIN_VOLT_10UV,
+                    OppValidator.GPU_CUSTOM_MAX_VOLT_10UV,
+                  ),
+                )
               vsramMvText = Formatters.formatMvValue(next10uV)
               submitError = null
             },
@@ -676,6 +766,107 @@ fun GpuEditSheet(
             Text(
               text = label,
               style = MaterialTheme.typography.labelMedium,
+            )
+          }
+        }
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        OutlinedTextField(
+          value = posdivText,
+          onValueChange = {
+            posdivText = it.filter { ch -> ch.isDigit() }
+            submitError = null
+          },
+          label = { Text("posdiv") },
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+          singleLine = true,
+          modifier = Modifier.weight(1f).testTag("gpu_posdiv_input"),
+        )
+        OutlinedTextField(
+          value = vagingMvText,
+          onValueChange = { nextText ->
+            vagingMvText = sanitizeDecimalInput(nextText)
+            submitError = null
+            if (enterVoltAsEffective) {
+              val nextVaging = Formatters.parseMvTo10uV(vagingMvText)
+              val curTyped = roundedTypedVolt10uV
+              if (nextVaging != null && curTyped != null) {
+                syncAutoVsramForStoredVolt(curTyped + nextVaging)
+              }
+            }
+          },
+          label = { Text("vaging (mV)") },
+          suffix = { Text("mV") },
+          supportingText = parsedVaging10uV?.let { { Text("Raw: $it") } },
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+          singleLine = true,
+          modifier = Modifier.weight(1.3f).testTag("gpu_vaging_input"),
+        )
+      }
+
+      val previewVolt = storedVolt10uV ?: entry.volt
+      val previewVaging = parsedVaging10uV ?: entry.vaging
+      val previewEffVolt = previewVolt - previewVaging
+      val previewEffVsram = maxOf(previewEffVolt, 75_000L)
+      val rawHexBefore =
+        Formatters.formatGpuRawHex(
+          entry.origFreqKhz,
+          entry.origVolt,
+          entry.origVsram,
+          entry.origPosdiv,
+          entry.origVaging,
+          entry.origPower,
+        )
+      val rawHexAfter =
+        Formatters.formatGpuRawHex(
+          parsedFreqKhz ?: entry.freqKhz,
+          previewVolt,
+          parsedVsram10uV ?: entry.vsram,
+          parsedPosdiv ?: entry.posdiv,
+          previewVaging,
+          entry.origPower,
+        )
+
+      Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Column(
+          modifier = Modifier.padding(12.dp),
+          verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          Text(
+            text = "Effective: ${Formatters.formatMv(previewEffVolt)} · Effective VSRAM: ${Formatters.formatMv(previewEffVsram)}",
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.SemiBold,
+          )
+          Text(
+            text = "Applied by the driver at init only when g_aging_enable != 0.",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          Text(
+            text = "Offset ${Formatters.formatHexOffset(entry.fileOffset)} · Power (RO): ${entry.origPower}",
+            style = MaterialTheme.typography.labelSmall.copy(fontFamily = AppMonoFont),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          Column(modifier = Modifier.horizontalScroll(rememberScrollState())) {
+            Text(
+              text = "Before: $rawHexBefore",
+              style = MaterialTheme.typography.labelSmall.copy(fontFamily = AppMonoFont),
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 1,
+            )
+            Text(
+              text = "After : $rawHexAfter",
+              style = MaterialTheme.typography.labelSmall.copy(fontFamily = AppMonoFont),
+              color = MaterialTheme.colorScheme.onSurface,
+              maxLines = 1,
             )
           }
         }
@@ -767,17 +958,25 @@ fun GpuEditSheet(
           enabled =
             activeError == null &&
               parsedFreqKhz != null &&
-              parsedVolt10uV != null &&
-              parsedVsram10uV != null,
+              storedVolt10uV != null &&
+              parsedVsram10uV != null &&
+              parsedPosdiv != null &&
+              parsedVaging10uV != null,
           onClick = {
-            if (parsedFreqKhz != null && parsedVolt10uV != null && parsedVsram10uV != null) {
+            if (
+              parsedFreqKhz != null &&
+                storedVolt10uV != null &&
+                parsedVsram10uV != null &&
+                parsedPosdiv != null &&
+                parsedVaging10uV != null
+            ) {
               val err =
                 onSave(
                   parsedFreqKhz,
-                  parsedVolt10uV,
+                  storedVolt10uV,
                   parsedVsram10uV,
-                  resolvedPosdiv,
-                  resolvedVaging,
+                  parsedPosdiv,
+                  parsedVaging10uV,
                   syncEnabled,
                 )
               if (err == null) onDismiss() else submitError = err
@@ -791,6 +990,61 @@ fun GpuEditSheet(
         }
       }
       Spacer(Modifier.height(12.dp))
+    }
+  }
+}
+
+@Composable
+private fun SheetToggleSurface(
+  title: String,
+  subtitle: String,
+  checked: Boolean,
+  onCheckedChange: (Boolean) -> Unit,
+  testTag: String,
+) {
+  Surface(
+    color =
+      if (checked) {
+        MaterialTheme.colorScheme.secondaryContainer
+      } else {
+        MaterialTheme.colorScheme.surfaceContainerHigh
+      },
+    shape = RoundedCornerShape(16.dp),
+    modifier = Modifier.fillMaxWidth(),
+  ) {
+    Row(
+      modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      Column(modifier = Modifier.weight(1f)) {
+        Text(
+          text = title,
+          style = MaterialTheme.typography.titleSmall,
+          fontWeight = FontWeight.SemiBold,
+          color =
+            if (checked) {
+              MaterialTheme.colorScheme.onSecondaryContainer
+            } else {
+              MaterialTheme.colorScheme.onSurface
+            },
+        )
+        Text(
+          text = subtitle,
+          style = MaterialTheme.typography.bodySmall,
+          color =
+            if (checked) {
+              MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+            } else {
+              MaterialTheme.colorScheme.onSurfaceVariant
+            },
+        )
+      }
+      Switch(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        modifier = Modifier.testTag(testTag),
+      )
     }
   }
 }

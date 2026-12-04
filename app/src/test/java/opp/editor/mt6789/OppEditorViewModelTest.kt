@@ -283,6 +283,11 @@ class OppEditorViewModelTest {
     assertNull(vm.updateCpuEntry(CpuCluster.BUS, 0, 4000, 120_000, 0))
     assertNotNull(vm.updateCpuEntry(CpuCluster.BUS, 0, 4025, 120_000, 0))
     assertNotNull(vm.updateCpuEntry(CpuCluster.BUS, 0, 4000, 120_625, 0))
+
+    // Voltage input rounds to nearest 6.25 mV step (625)
+    assertNull(vm.updateCpuEntry(CpuCluster.LITTLE_CPU, 0, 2500, 101_000, 0))
+    val rounded = vm.uiState.value.cpuDocument!!.tables.first { it.cluster == CpuCluster.LITTLE_CPU }.entries[0].volt
+    assertEquals(101_250, rounded)
   }
 
   private fun buildStockMcupm(): ByteArray {

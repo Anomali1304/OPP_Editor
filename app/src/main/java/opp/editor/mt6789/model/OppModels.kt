@@ -64,8 +64,12 @@ data class CpuOppEntry(
 
 data class CpuOppTable(
   val cluster: CpuCluster,
+  val tableOffset: Int = cluster.entry0Offset,
   val entries: List<CpuOppEntry>,
   val anchorMatchedStock: Boolean,
+  val origTopFreq: Int = entries.firstOrNull()?.freqMhz ?: 0,
+  val groupMirrorOffset: Int? = null,
+  val recordMirrorOffset: Int? = null,
 ) {
   val visibleEntries: List<CpuOppEntry>
     get() =
@@ -81,6 +85,18 @@ data class CpuOppTable(
   val modifiedCount: Int
     get() = entries.count { it.isModified }
 }
+
+enum class CertHashStatus {
+  OK,
+  MISMATCH,
+  NOT_FOUND,
+}
+
+data class MirrorIssue(
+  val clusterSet: Set<CpuCluster>,
+  val message: String,
+  val hasCandidates: Boolean,
+)
 
 data class GpuOppEntry(
   val index: Int,
@@ -133,6 +149,11 @@ sealed interface OppDocument {
     override val originalBytes: ByteArray,
     val tables: List<CpuOppTable>,
     val stockAnchorsMatched: Boolean,
+    val hasGfhMagic: Boolean = false,
+    val cert1Offset: Int? = null,
+    val hashPos: Int? = null,
+    val certHashStatus: CertHashStatus = CertHashStatus.NOT_FOUND,
+    val mirrorIssues: List<MirrorIssue> = emptyList(),
   ) : OppDocument {
     override val targetType: TargetFileType = TargetFileType.MCUPM_IMG
     override val modifiedCount: Int

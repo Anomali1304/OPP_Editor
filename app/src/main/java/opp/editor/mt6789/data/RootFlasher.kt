@@ -9,7 +9,6 @@ import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import opp.editor.mt6789.binary.McupmCodec
 import opp.editor.mt6789.binary.McupmParser
 import opp.editor.mt6789.model.BackupFileInfo
 import opp.editor.mt6789.model.FlashPartition
@@ -228,7 +227,15 @@ object RootFlasher {
         runShellBinary(
           "su",
           "-c",
-          "if [ ! -e \"${spec.resolvedBlockPath}\" ]; then exit 2; fi; dd if=\"${spec.resolvedBlockPath}\" bs=4096 count=31 2>/dev/null",
+          """
+          if [ ! -e "${spec.resolvedBlockPath}" ]; then exit 2; fi
+          BSIZE=$(blockdev --getsize64 "${spec.resolvedBlockPath}" 2>/dev/null || echo 0)
+          if [ "${'$'}BSIZE" -gt 0 ] && [ "${'$'}BSIZE" -le 4194304 ]; then
+            dd if="${spec.resolvedBlockPath}" bs=65536 2>/dev/null
+          else
+            dd if="${spec.resolvedBlockPath}" bs=65536 count=16 2>/dev/null
+          fi
+          """.trimIndent(),
         )
       if (dumpRes.exitCode != 0) {
         return@withContext Result.failure(
@@ -241,25 +248,19 @@ object RootFlasher {
       }
 
       val bytes = dumpRes.stdoutBytes
-      if (bytes.size < McupmCodec.EXPECTED_FILE_SIZE) {
+      if (bytes.size < 4096) {
         return@withContext Result.failure(
           IllegalStateException(
-            "Expected ${McupmCodec.EXPECTED_FILE_SIZE} bytes from ${spec.partitionNodeName}, got ${bytes.size} bytes.",
+            "Read only ${bytes.size} bytes from ${spec.partitionNodeName}; partition appears invalid or unreadable.",
           ),
         )
       }
-      val exactBytes =
-        if (bytes.size == McupmCodec.EXPECTED_FILE_SIZE) {
-          bytes
-        } else {
-          bytes.copyOf(McupmCodec.EXPECTED_FILE_SIZE)
-        }
 
       val suggestedName = "${spec.partitionNodeName}.img"
-      when (val parsed = McupmParser.parse(suggestedName, exactBytes)) {
+      when (val parsed = McupmParser.parse(suggestedName, bytes)) {
         is ParseResult.Error ->
           Result.failure(IllegalStateException("${parsed.title}: ${parsed.detail}"))
-        is ParseResult.Success -> Result.success(suggestedName to exactBytes)
+        is ParseResult.Success -> Result.success(suggestedName to bytes)
       }
     }
 
@@ -585,8 +586,8 @@ object RootFlasher {
     }
 
   private fun validateMcupmSource(context: Context, source: FlashSource): String? {
-    if (source.sizeBytes != McupmCodec.EXPECTED_FILE_SIZE.toLong()) {
-      return "Expected ${McupmCodec.EXPECTED_FILE_SIZE} bytes for mcupm, got ${source.sizeBytes} bytes."
+    if (source.sizeBytes < 4096L || source.sizeBytes > 8L * 1024L * 1024L) {
+      return "Unexpected mcupm image size (${Formatters.formatFileSize(source.sizeBytes)})."
     }
     val bytes =
       when (source) {

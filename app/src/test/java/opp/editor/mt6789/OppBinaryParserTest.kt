@@ -51,12 +51,25 @@ class OppBinaryParserTest {
     assertEquals(18, doc.tables[2].entries.size)
     assertTrue(doc.tables[0].entries.last().isDup)
 
-    val moddedBytes = buildSyntheticMcupm(smallTop = 2500, bigTop = 2700, busTop = 1700)
-    val parsedMod = McupmParser.parse("mcupm_oc.img", moddedBytes)
+    val moddedBytes =
+      buildSyntheticMcupm(
+        smallTop = 2500,
+        bigTop = 2700,
+        busTop = 1700,
+        smallOffset = 0x17B88,
+        bigOffset = 0x17CB4,
+        busOffset = 0x17D80,
+      )
+    val parsedMod = McupmParser.parse("CPU_OC_MT6789_2500_2700_BUS1700.img", moddedBytes)
     assertTrue(parsedMod is ParseResult.Success)
     val modDoc = (parsedMod as ParseResult.Success).document as OppDocument.CpuMcupmDocument
     assertFalse(modDoc.stockAnchorsMatched)
+    assertEquals(0x17B88, modDoc.tables[0].tableOffset)
+    assertEquals(0x17CB4, modDoc.tables[1].tableOffset)
+    assertEquals(0x17D80, modDoc.tables[2].tableOffset)
     assertEquals(2500, modDoc.tables[0].entries[0].freqMhz)
+    assertEquals(2700, modDoc.tables[1].entries[0].freqMhz)
+    assertEquals(1700, modDoc.tables[2].entries[0].freqMhz)
 
     val wrongSize = McupmParser.parse("bad.img", ByteArray(1024))
     assertTrue(wrongSize is ParseResult.Error)
@@ -64,6 +77,102 @@ class OppBinaryParserTest {
 
     val zeroed = McupmParser.parse("zero.img", ByteArray(McupmCodec.EXPECTED_FILE_SIZE))
     assertTrue(zeroed is ParseResult.Error)
+  }
+
+  @Test
+  fun `mcupm patches group and record top-freq mirrors and recomputes cert1 sha256`() {
+    val base =
+      buildSyntheticMcupm(
+        smallTop = 2000,
+        bigTop = 2000, // shared top freq to test ascending pairing
+        busTop = 1540,
+        smallOffset = 0x17B88,
+        bigOffset = 0x17CB4,
+        busOffset = 0x17D80,
+        includeMirrors = true,
+        includeCert1 = true,
+        corruptCertHash = false,
+      )
+
+    val loaded = McupmParser.parse("mcupm.img", base) as ParseResult.Success
+    val doc = loaded.document as OppDocument.CpuMcupmDocument
+    assertEquals(opp.editor.mt6789.model.CertHashStatus.OK, doc.certHashStatus)
+    assertTrue(doc.hasGfhMagic)
+    assertEquals(0x16000, doc.tables[0].groupMirrorOffset)
+    assertEquals(0x16020, doc.tables[1].groupMirrorOffset)
+    assertEquals(0x16040, doc.tables[2].groupMirrorOffset)
+    assertEquals(0x16100, doc.tables[0].recordMirrorOffset)
+    assertEquals(0x16120, doc.tables[1].recordMirrorOffset)
+    assertEquals(null, doc.tables[2].recordMirrorOffset)
+
+    // Edit top frequencies on Little (2000 -> 2400), Big (2000 -> 2600), Bus (1540 -> 1700)
+    val patchedTables =
+      doc.tables.map { tbl ->
+        val nextFreq =
+          when (tbl.cluster) {
+            CpuCluster.LITTLE_CPU -> 2400
+            CpuCluster.BIG_CPU -> 2600
+            CpuCluster.BUS -> 1700
+          }
+        tbl.copy(
+          entries =
+            tbl.entries.mapIndexed { idx, entry ->
+              if (idx == 0) entry.copy(freqMhz = nextFreq) else entry
+            },
+        )
+      }
+    val exported = McupmParser.exportBytes(doc.copy(tables = patchedTables))
+    val buf = ByteBuffer.wrap(exported).order(ByteOrder.LITTLE_ENDIAN)
+    assertEquals(2400, buf.getInt(0x16000) and 0xFFFF)
+    assertEquals(0x0123, (buf.getInt(0x16000) ushr 16) and 0xFFFF)
+    assertEquals(2600, buf.getInt(0x16020) and 0xFFFF)
+    assertEquals(1700, buf.getInt(0x16040) and 0xFFFF)
+    assertEquals(2400, buf.getInt(0x16100))
+    assertEquals(2600, buf.getInt(0x16120))
+
+    val reparsed = McupmParser.parse("exported.img", exported) as ParseResult.Success
+    val reDoc = reparsed.document as OppDocument.CpuMcupmDocument
+    assertEquals(opp.editor.mt6789.model.CertHashStatus.OK, reDoc.certHashStatus)
+    assertEquals(2400, reDoc.tables[0].entries[0].freqMhz)
+    assertEquals(2600, reDoc.tables[1].entries[0].freqMhz)
+    assertEquals(1700, reDoc.tables[2].entries[0].freqMhz)
+
+    // Corrupted stored SHA-256 reports MISMATCH on load and is fixed after export
+    val mismatchedBytes =
+      buildSyntheticMcupm(
+        smallTop = 2000,
+        bigTop = 2200,
+        busTop = 1540,
+        includeCert1 = true,
+        corruptCertHash = true,
+      )
+    val mismatchDoc =
+      (McupmParser.parse("bad_hash.img", mismatchedBytes) as ParseResult.Success).document
+        as OppDocument.CpuMcupmDocument
+    assertEquals(opp.editor.mt6789.model.CertHashStatus.MISMATCH, mismatchDoc.certHashStatus)
+    val fixedExport = McupmParser.exportBytes(mismatchDoc)
+    val fixedDoc =
+      (McupmParser.parse("fixed.img", fixedExport) as ParseResult.Success).document
+        as OppDocument.CpuMcupmDocument
+    assertEquals(opp.editor.mt6789.model.CertHashStatus.OK, fixedDoc.certHashStatus)
+  }
+
+  @Test
+  fun `mcupm skips mirrors and warns when candidate count mismatches`() {
+    val bytes =
+      buildSyntheticMcupm(
+        smallTop = 2000,
+        bigTop = 2200,
+        busTop = 1540,
+        includeMirrors = true,
+        extraGroupCandidateFor2000 = true,
+      )
+    val doc =
+      (McupmParser.parse("mcupm.img", bytes) as ParseResult.Success).document
+        as OppDocument.CpuMcupmDocument
+    assertEquals(null, doc.tables[0].groupMirrorOffset)
+    val warnings = McupmParser.collectMirrorWarnings(doc)
+    assertTrue(warnings.any { it.contains("Group top-frequency mirror mismatch for 2000 MHz") })
   }
 
   @Test
@@ -160,7 +269,7 @@ class OppBinaryParserTest {
       )
     assertFalse(outOfBoundsGpu.isValid)
 
-    // Within custom bounds (1750 MHz, 1200 mV) with vsram < volt produces non-blocking warning
+    // Within custom bounds (1750 MHz, 1200 mV) with vsram < volt produces non-blocking warnings including heat/chip risk
     val warnRes =
       OppValidator.validateGpuEdit(
         entries = doc.entries,
@@ -173,7 +282,23 @@ class OppBinaryParserTest {
         power = 0L,
       )
     assertTrue(warnRes.isValid)
-    assertTrue(warnRes.warnings.isNotEmpty())
+    assertTrue(warnRes.warnings.any { it.contains("heat and chip risk") })
+    assertTrue(warnRes.warnings.any { it.contains("VSRAM") && it.contains("below voltage") })
+
+    // Lower voltage than next lower-freq level triggers non-blocking warning
+    val monoWarn =
+      OppValidator.validateGpuEdit(
+        entries = doc.entries,
+        index = 0,
+        freqKhz = 1_100_000L,
+        volt = 65_000L,
+        vsram = 75_000L,
+        posdiv = 1L,
+        vaging = 1875L,
+        power = 0L,
+      )
+    assertTrue(monoWarn.isValid)
+    assertTrue(monoWarn.warnings.any { it.contains("lower than next lower-frequency level") })
 
     val errU32 =
       OppValidator.validateGpuEdit(
@@ -203,7 +328,11 @@ class OppBinaryParserTest {
   }
 
   @Test
-  fun `validator enforces non-increasing frequency and bit widths`() {
+  fun `validator rounds voltages to 6_25 mV steps and enforces non-increasing frequency`() {
+    assertEquals(86_250, OppValidator.roundVoltStep(86_000))
+    assertEquals(100_000L, OppValidator.roundVoltStep(100_000L))
+    assertEquals(66_875, OppValidator.roundVoltStep(66_875))
+
     val stockBytes = buildSyntheticMcupm(smallTop = 2000, bigTop = 2200, busTop = 1540)
     val doc = (McupmParser.parse("mcupm.img", stockBytes) as ParseResult.Success).document
       as OppDocument.CpuMcupmDocument
@@ -234,11 +363,26 @@ class OppBinaryParserTest {
     assertEquals("mtk_gpufreq_mt6789_mod.ko", Formatters.buildModFilename("mtk_gpufreq_mt6789.ko"))
   }
 
-  private fun buildSyntheticMcupm(smallTop: Int, bigTop: Int, busTop: Int): ByteArray {
+  private fun buildSyntheticMcupm(
+    smallTop: Int,
+    bigTop: Int,
+    busTop: Int,
+    smallOffset: Int = CpuCluster.LITTLE_CPU.entry0Offset,
+    bigOffset: Int = CpuCluster.BIG_CPU.entry0Offset,
+    busOffset: Int = CpuCluster.BUS.entry0Offset,
+    includeMirrors: Boolean = false,
+    extraGroupCandidateFor2000: Boolean = false,
+    includeCert1: Boolean = false,
+    corruptCertHash: Boolean = false,
+  ): ByteArray {
     val bytes = ByteArray(McupmCodec.EXPECTED_FILE_SIZE)
     val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
 
-    fun writeTable(cluster: CpuCluster, topFreq: Int, minFreq: Int) {
+    if (includeCert1 || includeMirrors) {
+      buf.putInt(0, McupmCodec.GFH_MAGIC.toInt())
+    }
+
+    fun writeTable(cluster: CpuCluster, baseOffset: Int, topFreq: Int, minFreq: Int) {
       val count = cluster.entryCount
       for (i in 0 until count) {
         val effectiveIdx = if (i == count - 1) count - 2 else i
@@ -255,16 +399,73 @@ class OppBinaryParserTest {
             freq >= 800 -> 1
             else -> 2
           }
-        val off = cluster.entry0Offset + i * 12
+        val off = baseOffset + i * 12
         buf.putInt(off, McupmCodec.encodeWord0(freq, volt, posdiv))
         buf.putInt(off + 4, if (cluster.isBus) 0 else 0x11223344)
         buf.putInt(off + 8, 0x55667788)
       }
     }
 
-    writeTable(CpuCluster.LITTLE_CPU, smallTop, 500)
-    writeTable(CpuCluster.BIG_CPU, bigTop, 725)
-    writeTable(CpuCluster.BUS, busTop, 450)
+    writeTable(CpuCluster.LITTLE_CPU, smallOffset, smallTop, 500)
+    writeTable(CpuCluster.BIG_CPU, bigOffset, bigTop, 725)
+    writeTable(CpuCluster.BUS, busOffset, busTop, 450)
+
+    if (includeMirrors) {
+      fun writeGroupMirror(offset: Int, topFreq: Int) {
+        buf.putInt(offset, (0x0123 shl 16) or (topFreq and 0xFFFF))
+        buf.putInt(offset + 4, 500)
+        buf.putInt(offset + 8, 0)
+        buf.putInt(offset + 16, 0x30000)
+      }
+      fun writeRecordMirror(offset: Int, topFreq: Int) {
+        buf.putInt(offset, topFreq)
+        buf.putInt(offset + 4, 123456)
+        buf.putInt(offset + 8, -123456)
+        buf.putInt(offset + 12, 200_000)
+      }
+      writeGroupMirror(0x16000, smallTop)
+      writeGroupMirror(0x16020, bigTop)
+      writeGroupMirror(0x16040, busTop)
+      if (extraGroupCandidateFor2000) {
+        writeGroupMirror(0x16060, smallTop)
+      }
+      writeRecordMirror(0x16100, smallTop)
+      writeRecordMirror(0x16120, bigTop)
+    }
+
+    if (includeCert1) {
+      val cert1Offset = 0x1E000
+      buf.putInt(cert1Offset, McupmCodec.GFH_MAGIC.toInt())
+      "cert1".toByteArray(Charsets.US_ASCII).copyInto(bytes, cert1Offset + 8)
+      val oid =
+        byteArrayOf(
+          0x06,
+          0x07,
+          0x60,
+          0x86.toByte(),
+          0x76,
+          0x93.toByte(),
+          0x16,
+          0x02,
+          0x01,
+          0x03,
+          0x21,
+          0x00,
+        )
+      val oidOffset = cert1Offset + 0x20
+      oid.copyInto(bytes, oidOffset)
+      val hashPos = oidOffset + oid.size
+      val digest =
+        java.security.MessageDigest.getInstance("SHA-256").run {
+          update(bytes, 0x200, cert1Offset - 0x200)
+          digest()
+        }
+      digest.copyInto(bytes, hashPos)
+      if (corruptCertHash) {
+        bytes[hashPos] = (bytes[hashPos].toInt() xor 0xFF).toByte()
+      }
+    }
+
     return bytes
   }
 

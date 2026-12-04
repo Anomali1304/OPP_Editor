@@ -81,11 +81,22 @@ fun ExportWarningDialog(
             )
             Text(
               text =
-                "Patches $modifiedRows edited level(s) while keeping the exact binary size. Checksums & signatures are left untouched.",
+                if (targetType == TargetFileType.MCUPM_IMG) {
+                  "Patches $modifiedRows edited level(s) and top-frequency mirrors while keeping the exact binary size. Recomputes the cert1 SHA-256 hash."
+                } else {
+                  "Patches $modifiedRows edited level(s) while keeping the exact binary size."
+                },
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            if (targetType == TargetFileType.GPUFREQ_KO) {
+            if (targetType == TargetFileType.MCUPM_IMG) {
+              Text(
+                text =
+                  "RSA signature cannot be regenerated — the patched image only boots with verification disabled (vbmeta disabled).",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            } else {
               Text(
                 text =
                   "Some kernel driver tables or regulator limits may still override values at boot.",

@@ -295,8 +295,18 @@ fun MainScreen(
                       if (cpuDoc == null) {
                         null
                       } else {
+                        val certBadge =
+                          when (cpuDoc.certHashStatus) {
+                            opp.editor.mt6789.model.CertHashStatus.OK -> " · Hash OK"
+                            opp.editor.mt6789.model.CertHashStatus.MISMATCH -> " · Hash mismatch"
+                            opp.editor.mt6789.model.CertHashStatus.NOT_FOUND -> ""
+                          }
                         val mod = cpuDoc.visibleModifiedCount
-                        if (mod > 0) "$mod edited · Little · Big · Bus" else "Little · Big · Bus"
+                        if (mod > 0) {
+                          "$mod edited · Little · Big · Bus$certBadge"
+                        } else {
+                          "Little · Big · Bus$certBadge"
+                        }
                       }
                     TabHeaderBar(
                       title = headerTitle,

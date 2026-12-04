@@ -15,12 +15,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -207,6 +210,35 @@ fun CpuOppTabContent(
               },
             )
           }
+
+          val dupEntry = currentTable.entries.lastOrNull()?.takeIf { it.isDup }
+          if (dupEntry != null) {
+            item(key = "cpu_dup_${currentTable.cluster.name}") {
+              Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth().testTag("cpu_dup_row_${currentTable.cluster.name.lowercase()}"),
+              ) {
+                Row(
+                  modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Text(
+                    text = "Level #${dupEntry.index.toString().padStart(2, '0')} (dup)",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                  Text(
+                    text = "${dupEntry.freqMhz} MHz · ${Formatters.formatMv(dupEntry.volt)} · Mirrors #${dupEntry.index - 1}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
+              }
+            }
+          }
         }
       }
     }
@@ -268,11 +300,15 @@ fun GpuOppTabContent(
         )
       }
 
-      items(
+      itemsIndexed(
         items = document.entries,
-        key = { "gpu_${it.index}" },
-      ) { entry ->
-        val warnings = remember(entry) { OppValidator.collectGpuEntryWarnings(entry) }
+        key = { _, item -> "gpu_${item.index}" },
+      ) { idx, entry ->
+        val nextRowVolt = document.entries.getOrNull(idx + 1)?.volt
+        val warnings =
+          remember(entry, nextRowVolt) {
+            OppValidator.collectGpuEntryWarnings(entry, nextRowVolt)
+          }
         val showWarning =
           warnings.isNotEmpty() && (entry.isModified || entry.vsram < entry.volt)
         OppInlineGpuLevelCard(
@@ -297,6 +333,12 @@ fun GpuOppTabContent(
             onUpdateGpuEntry(entry.index, entry.freqKhz, entry.volt, newVsram, entry.posdiv, entry.vaging, syncMode)
           },
         )
+      }
+
+      if (document.relatedTables.isNotEmpty()) {
+        item(key = "gpu_related_tables") {
+          RelatedDriverTablesCard(relatedTables = document.relatedTables)
+        }
       }
     }
   }
@@ -808,6 +850,88 @@ private fun OppListSummaryBar(
         style = MaterialTheme.typography.labelMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
+    }
+  }
+}
+
+@Composable
+private fun RelatedDriverTablesCard(
+  relatedTables: List<opp.editor.mt6789.model.RelatedSymbolInfo>,
+) {
+  var expanded by remember { mutableStateOf(false) }
+
+  Surface(
+    onClick = { expanded = !expanded },
+    color = MaterialTheme.colorScheme.surfaceContainerLow,
+    shape = RoundedCornerShape(20.dp),
+    modifier = Modifier.fillMaxWidth().testTag("gpu_related_tables_card"),
+  ) {
+    Column(
+      modifier = Modifier.fillMaxWidth().padding(14.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(modifier = Modifier.weight(1f)) {
+          Text(
+            text = "Related Driver Tables (${relatedTables.count { it.found }}/${relatedTables.size})",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+          )
+          Text(
+            text = "Read-only symbols that may override OPP values at init",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        Icon(
+          imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+          contentDescription = if (expanded) "Collapse related tables" else "Expand related tables",
+          tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+
+      if (expanded) {
+        relatedTables.forEach { sym ->
+          Surface(
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Column(modifier = Modifier.weight(1f)) {
+                Text(
+                  text = sym.name,
+                  style = MaterialTheme.typography.bodySmall.copy(fontFamily = AppMonoFont),
+                  fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                  text = sym.sectionName,
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+              Text(
+                text =
+                  if (sym.found) {
+                    "${sym.fileOffset?.let { Formatters.formatHexOffset(it) } ?: "NOBITS"} · ${sym.sizeBytes} B"
+                  } else {
+                    "Not found"
+                  },
+                style = MaterialTheme.typography.labelSmall.copy(fontFamily = AppMonoFont),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+          }
+        }
+      }
     }
   }
 }

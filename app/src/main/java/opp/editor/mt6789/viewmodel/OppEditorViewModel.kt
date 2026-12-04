@@ -254,19 +254,21 @@ class OppEditorViewModel : ViewModel() {
   ): String? {
     val doc = _uiState.value.cpuDocument ?: return "No CPU file loaded."
     val table = doc.tables.firstOrNull { it.cluster == cluster } ?: return "Table not found."
-    if (index == table.entries.lastIndex) {
+    val hasDup = table.entries.size >= 2 && table.entries.last().isDup
+    if (hasDup && index == table.entries.lastIndex) {
       return "The last row mirrors row #${table.entries.lastIndex - 1}. Edit that row instead."
     }
 
+    val roundedVolt = OppValidator.roundVoltStep(volt)
     val oldEntry = table.entries[index]
     val freqDelta = freqMhz - oldEntry.freqMhz
-    val voltDelta = volt - oldEntry.volt
+    val voltDelta = roundedVolt - oldEntry.volt
 
     val maxFreq = OppValidator.getMaxFreqMhz(cluster)
     val maxVolt = OppValidator.MAX_CPU_VOLT_10UV
 
     if (!sync) {
-      val validation = OppValidator.validateCpuEdit(table, index, freqMhz, volt, posdiv)
+      val validation = OppValidator.validateCpuEdit(table, index, freqMhz, roundedVolt, posdiv)
       if (!validation.isValid) {
         return validation.errorMessage ?: "Invalid OPP entry."
       }
@@ -274,7 +276,7 @@ class OppEditorViewModel : ViewModel() {
       if (freqMhz !in OppValidator.MIN_CPU_FREQ_MHZ..maxFreq) {
         return "Frequency must be between ${OppValidator.MIN_CPU_FREQ_MHZ} and $maxFreq MHz."
       }
-      if (volt !in OppValidator.MIN_CPU_VOLT_10UV..maxVolt) {
+      if (roundedVolt !in OppValidator.MIN_CPU_VOLT_10UV..maxVolt) {
         return "Voltage must be between 450 mV and ${Formatters.formatMv(maxVolt)}."
       }
     }
@@ -286,14 +288,18 @@ class OppEditorViewModel : ViewModel() {
         if (tbl.cluster != cluster) {
           tbl
         } else {
+          val tblHasDup = tbl.entries.size >= 2 && tbl.entries.last().isDup
           val updatedEntries =
             tbl.entries.mapIndexed { idx, entry ->
-              val shouldMirror = (index == tbl.entries.size - 2) && (idx == tbl.entries.size - 1)
+              val shouldMirror = tblHasDup && (index == tbl.entries.size - 2) && (idx == tbl.entries.size - 1)
               if (idx == index || shouldMirror) {
-                entry.copy(freqMhz = freqMhz, volt = volt, posdiv = posdiv)
+                entry.copy(freqMhz = freqMhz, volt = roundedVolt, posdiv = posdiv)
               } else if (sync) {
                 val nextFreq = (entry.freqMhz + freqDelta).coerceIn(1, maxFreq)
-                val nextVolt = (entry.volt + voltDelta).coerceIn(OppValidator.MIN_CPU_VOLT_10UV, maxVolt)
+                val nextVolt =
+                  OppValidator.roundVoltStep(
+                    (entry.volt + voltDelta).coerceIn(OppValidator.MIN_CPU_VOLT_10UV, maxVolt),
+                  )
                 val nextPosdiv = if (nextFreq >= 1500) 0 else if (nextFreq >= 800) 1 else 2
                 entry.copy(freqMhz = nextFreq, volt = nextVolt, posdiv = nextPosdiv)
               } else {
@@ -307,7 +313,7 @@ class OppEditorViewModel : ViewModel() {
                 mutableEntries[i] = mutableEntries[i].copy(freqMhz = mutableEntries[i - 1].freqMhz)
               }
             }
-            if (mutableEntries.size >= 2) {
+            if (tblHasDup && mutableEntries.size >= 2) {
               mutableEntries[mutableEntries.lastIndex] = mutableEntries[mutableEntries.lastIndex].copy(
                 freqMhz = mutableEntries[mutableEntries.lastIndex - 1].freqMhz,
                 volt = mutableEntries[mutableEntries.lastIndex - 1].volt,
@@ -374,9 +380,11 @@ class OppEditorViewModel : ViewModel() {
   ): String? {
     val doc = _uiState.value.gpuDocument ?: return "No GPU file loaded."
     val target = doc.entries.getOrNull(index) ?: return "Row index $index out of range."
+    val roundedVolt = OppValidator.roundVoltStep(volt)
+    val roundedVsram = OppValidator.roundVoltStep(vsram)
     val freqDeltaKhz = freqKhz - target.freqKhz
-    val voltDelta = volt - target.volt
-    val vsramDelta = vsram - target.vsram
+    val voltDelta = roundedVolt - target.volt
+    val vsramDelta = roundedVsram - target.vsram
 
     if (!sync) {
       val validation =
@@ -384,8 +392,8 @@ class OppEditorViewModel : ViewModel() {
           entries = doc.entries,
           index = index,
           freqKhz = freqKhz,
-          volt = volt,
-          vsram = vsram,
+          volt = roundedVolt,
+          vsram = roundedVsram,
           posdiv = posdiv,
           vaging = vaging,
           power = target.origPower,
@@ -397,10 +405,10 @@ class OppEditorViewModel : ViewModel() {
       if (freqKhz !in OppValidator.GPU_CUSTOM_MIN_FREQ_KHZ..OppValidator.GPU_CUSTOM_MAX_FREQ_KHZ) {
         return "Frequency is outside range (${Formatters.formatKhzToMhz(OppValidator.GPU_CUSTOM_MIN_FREQ_KHZ)}–${Formatters.formatKhzToMhz(OppValidator.GPU_CUSTOM_MAX_FREQ_KHZ)})."
       }
-      if (volt !in OppValidator.GPU_CUSTOM_MIN_VOLT_10UV..OppValidator.GPU_CUSTOM_MAX_VOLT_10UV) {
+      if (roundedVolt !in OppValidator.GPU_CUSTOM_MIN_VOLT_10UV..OppValidator.GPU_CUSTOM_MAX_VOLT_10UV) {
         return "Voltage is outside range (${Formatters.formatMv(OppValidator.GPU_CUSTOM_MIN_VOLT_10UV)}–${Formatters.formatMv(OppValidator.GPU_CUSTOM_MAX_VOLT_10UV)})."
       }
-      if (vsram !in OppValidator.GPU_CUSTOM_MIN_VOLT_10UV..OppValidator.GPU_CUSTOM_MAX_VOLT_10UV) {
+      if (roundedVsram !in OppValidator.GPU_CUSTOM_MIN_VOLT_10UV..OppValidator.GPU_CUSTOM_MAX_VOLT_10UV) {
         return "VSRAM is outside range (${Formatters.formatMv(OppValidator.GPU_CUSTOM_MIN_VOLT_10UV)}–${Formatters.formatMv(OppValidator.GPU_CUSTOM_MAX_VOLT_10UV)})."
       }
     }
@@ -412,22 +420,28 @@ class OppEditorViewModel : ViewModel() {
         if (idx == index) {
           entry.copy(
             freqKhz = freqKhz,
-            volt = volt,
-            vsram = vsram,
+            volt = roundedVolt,
+            vsram = roundedVsram,
             posdiv = posdiv,
             vaging = vaging,
             power = entry.origPower,
           )
         } else if (sync) {
           val nextFreqKhz = (entry.freqKhz + freqDeltaKhz).coerceIn(OppValidator.GPU_CUSTOM_MIN_FREQ_KHZ, OppValidator.GPU_CUSTOM_MAX_FREQ_KHZ)
-          val nextVolt = (entry.volt + voltDelta).coerceIn(OppValidator.GPU_CUSTOM_MIN_VOLT_10UV, OppValidator.GPU_CUSTOM_MAX_VOLT_10UV)
-          val nextVsram = (entry.vsram + vsramDelta).coerceIn(OppValidator.GPU_CUSTOM_MIN_VOLT_10UV, OppValidator.GPU_CUSTOM_MAX_VOLT_10UV)
+          val nextVolt =
+            OppValidator.roundVoltStep(
+              (entry.volt + voltDelta).coerceIn(OppValidator.GPU_CUSTOM_MIN_VOLT_10UV, OppValidator.GPU_CUSTOM_MAX_VOLT_10UV),
+            )
+          val nextVsram =
+            OppValidator.roundVoltStep(
+              (entry.vsram + vsramDelta).coerceIn(OppValidator.GPU_CUSTOM_MIN_VOLT_10UV, OppValidator.GPU_CUSTOM_MAX_VOLT_10UV),
+            )
           entry.copy(
             freqKhz = nextFreqKhz,
             volt = nextVolt,
             vsram = nextVsram,
-            posdiv = posdiv,
-            vaging = vaging,
+            posdiv = entry.posdiv,
+            vaging = entry.vaging,
             power = entry.origPower,
           )
         } else {
@@ -763,11 +777,27 @@ class OppEditorViewModel : ViewModel() {
 
     val source: FlashSource =
       when {
-        partition == FlashPartition.MCUPM && state.flashUseEditorCpuDoc && state.cpuDocument != null ->
+        partition == FlashPartition.MCUPM && state.flashUseEditorCpuDoc && state.cpuDocument != null -> {
+          val exportedBytes =
+            runCatching { McupmParser.exportBytes(state.cpuDocument) }
+              .getOrElse { err ->
+                _uiState.update {
+                  it.copy(
+                    showFlashConfirmDialog = false,
+                    errorDialog =
+                      ErrorBannerState(
+                        title = "Export verification failed",
+                        detail = err.message ?: "Unable to verify patched mcupm image before flashing.",
+                      ),
+                  )
+                }
+                return
+              }
           FlashSource.Bytes(
             fileName = state.cpuDocument.fileName,
-            bytes = McupmParser.exportBytes(state.cpuDocument),
+            bytes = exportedBytes,
           )
+        }
         state.flashSelectedBackupPath != null && state.flashPickedImageName != null ->
           FlashSource.DeviceFile(
             fileName = state.flashPickedImageName,
@@ -934,9 +964,23 @@ class OppEditorViewModel : ViewModel() {
     viewModelScope.launch {
       _uiState.update { it.copy(isExporting = true, showExportWarningDialog = false) }
       val bytesToWrite =
-        when (doc) {
-          is OppDocument.CpuMcupmDocument -> McupmParser.exportBytes(doc)
-          is OppDocument.GpuFreqDocument -> Elf64GpuParser.exportBytes(doc)
+        runCatching {
+          when (doc) {
+            is OppDocument.CpuMcupmDocument -> McupmParser.exportBytes(doc)
+            is OppDocument.GpuFreqDocument -> Elf64GpuParser.exportBytes(doc)
+          }
+        }.getOrElse { err ->
+          _uiState.update {
+            it.copy(
+              isExporting = false,
+              errorDialog =
+                ErrorBannerState(
+                  title = "Export verification failed",
+                  detail = err.message ?: "Exported binary did not pass verification.",
+                ),
+            )
+          }
+          return@launch
         }
       SafFileIo.writeUri(context, uri, bytesToWrite).fold(
         onSuccess = { exportedName ->

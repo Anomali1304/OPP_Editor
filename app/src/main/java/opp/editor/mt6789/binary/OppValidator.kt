@@ -16,6 +16,8 @@ data class ValidationResult(
 object OppValidator {
 
   private const val MAX_U32 = 0xFFFF_FFFFL
+  const val VOLT_STEP_10UV = 625L
+  const val GPU_HIGH_VOLT_WARN_10UV = 100_000L
   const val GPU_CUSTOM_MIN_FREQ_KHZ = 187_500L
   const val GPU_CUSTOM_MAX_FREQ_KHZ = 1_750_000L // 1750 MHz
   const val GPU_CUSTOM_MIN_VOLT_10UV = 50_000L
@@ -25,6 +27,16 @@ object OppValidator {
   const val MAX_CPU_VOLT_10UV = 120_000 // 1200 mV
   const val MIN_CPU_VOLT_10UV = 45_000 // 450 mV
   const val MIN_CPU_FREQ_MHZ = 100
+
+  fun roundVoltStep(volt10uV: Int): Int {
+    if (volt10uV <= 0) return 0
+    return (((volt10uV + 312) / 625) * 625).coerceIn(0, McupmCodec.MAX_VOLT_10UV)
+  }
+
+  fun roundVoltStep(volt10uV: Long): Long {
+    if (volt10uV <= 0L) return 0L
+    return ((volt10uV + 312L) / 625L) * 625L
+  }
 
   fun getMaxFreqMhz(cluster: CpuCluster): Int = when (cluster) {
     CpuCluster.BUS -> 4000
@@ -68,7 +80,8 @@ object OppValidator {
         )
       }
     }
-    val nextCheckIndex = if (index == entries.size - 2) entries.size else index + 1
+    val skipLastDup = entries.lastOrNull()?.isDup == true && index == entries.size - 2
+    val nextCheckIndex = if (skipLastDup) entries.size else index + 1
     if (nextCheckIndex < entries.size) {
       val nextFreq = entries[nextCheckIndex].freqMhz
       if (freqMhz < nextFreq) {
@@ -85,8 +98,9 @@ object OppValidator {
     freqKhz: Long,
     volt: Long,
     vsram: Long,
+    nextRowVolt: Long? = null,
   ): List<String> {
-    val warnings = ArrayList<String>(4)
+    val warnings = ArrayList<String>(6)
     if (vsram < volt) {
       warnings += "VSRAM (${Formatters.formatMv(vsram)}) is below voltage (${Formatters.formatMv(volt)})."
     }
@@ -102,6 +116,13 @@ object OppValidator {
       warnings +=
         "VSRAM ${Formatters.formatMv(vsram)} is outside recommended range (${Formatters.formatMv(GPU_CUSTOM_MIN_VOLT_10UV)}–${Formatters.formatMv(GPU_CUSTOM_MAX_VOLT_10UV)})."
     }
+    if (volt > GPU_HIGH_VOLT_WARN_10UV) {
+      warnings += "High voltage (> 1000 mV): heat and chip risk."
+    }
+    if (nextRowVolt != null && volt < nextRowVolt) {
+      warnings +=
+        "Voltage (${Formatters.formatMv(volt)}) is lower than next lower-frequency level (${Formatters.formatMv(nextRowVolt)})."
+    }
     if (abs(vsram - volt) > GPU_MAX_VSRAM_STEP_10UV) {
       warnings +=
         "Voltage difference exceeds 200 mV safety limit."
@@ -109,8 +130,13 @@ object OppValidator {
     return warnings
   }
 
-  fun collectGpuEntryWarnings(entry: GpuOppEntry): List<String> =
-    collectGpuWarnings(freqKhz = entry.freqKhz, volt = entry.volt, vsram = entry.vsram)
+  fun collectGpuEntryWarnings(entry: GpuOppEntry, nextRowVolt: Long? = null): List<String> =
+    collectGpuWarnings(
+      freqKhz = entry.freqKhz,
+      volt = entry.volt,
+      vsram = entry.vsram,
+      nextRowVolt = nextRowVolt,
+    )
 
   fun validateGpuEdit(
     entries: List<GpuOppEntry>,
@@ -177,9 +203,16 @@ object OppValidator {
         )
       }
     }
+    val nextRowVolt = entries.getOrNull(index + 1)?.volt
     return ValidationResult(
       isValid = true,
-      warnings = collectGpuWarnings(freqKhz = freqKhz, volt = volt, vsram = vsram),
+      warnings =
+        collectGpuWarnings(
+          freqKhz = freqKhz,
+          volt = volt,
+          vsram = vsram,
+          nextRowVolt = nextRowVolt,
+        ),
     )
   }
 
@@ -207,7 +240,7 @@ object OppValidator {
               )
             }
           }
-          if (entries.size >= 2) {
+          if (entries.size >= 2 && entries.last().isDup) {
             val last = entries.last()
             val prev = entries[entries.size - 2]
             if (last.word0 != prev.word0) {
@@ -218,7 +251,10 @@ object OppValidator {
             }
           }
         }
-        ValidationResult(true)
+        ValidationResult(
+          isValid = true,
+          warnings = McupmParser.collectMirrorWarnings(document),
+        )
       }
       is OppDocument.GpuFreqDocument -> {
         val entries = document.entries
@@ -247,7 +283,7 @@ object OppValidator {
               "GPU #$i: frequency increases (${entries[i - 1].freqKhz} -> ${e.freqKhz}).",
             )
           }
-          val rowWarnings = collectGpuEntryWarnings(e)
+          val rowWarnings = collectGpuEntryWarnings(e, entries.getOrNull(i + 1)?.volt)
           if (rowWarnings.isNotEmpty() && (e.isModified || i == 0)) {
             rowWarnings.forEach { msg -> allWarnings += "#${i.toString().padStart(2, '0')}: $msg" }
           }
