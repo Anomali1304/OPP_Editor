@@ -260,17 +260,20 @@ class OppEditorViewModel : ViewModel() {
     val freqDelta = freqMhz - oldEntry.freqMhz
     val voltDelta = volt - oldEntry.volt
 
+    val maxFreq = OppValidator.getMaxFreqMhz(cluster)
+    val maxVolt = OppValidator.MAX_CPU_VOLT_10UV
+
     if (!sync) {
       val validation = OppValidator.validateCpuEdit(table, index, freqMhz, volt, posdiv)
       if (!validation.isValid) {
         return validation.errorMessage ?: "Invalid OPP entry."
       }
     } else {
-      if (freqMhz !in 100..McupmCodec.MAX_FREQ_MHZ) {
-        return "Frequency must be between 100 and ${McupmCodec.MAX_FREQ_MHZ} MHz."
+      if (freqMhz !in OppValidator.MIN_CPU_FREQ_MHZ..maxFreq) {
+        return "Frequency must be between ${OppValidator.MIN_CPU_FREQ_MHZ} and $maxFreq MHz."
       }
-      if (volt !in 45_000..McupmCodec.MAX_VOLT_10UV) {
-        return "Voltage must be between 450 mV and ${Formatters.formatMv(McupmCodec.MAX_VOLT_10UV)}."
+      if (volt !in OppValidator.MIN_CPU_VOLT_10UV..maxVolt) {
+        return "Voltage must be between 450 mV and ${Formatters.formatMv(maxVolt)}."
       }
     }
 
@@ -287,8 +290,8 @@ class OppEditorViewModel : ViewModel() {
               if (idx == index || shouldMirror) {
                 entry.copy(freqMhz = freqMhz, volt = volt, posdiv = posdiv)
               } else if (sync) {
-                val nextFreq = (entry.freqMhz + freqDelta).coerceIn(1, McupmCodec.MAX_FREQ_MHZ)
-                val nextVolt = (entry.volt + voltDelta).coerceIn(45_000, McupmCodec.MAX_VOLT_10UV)
+                val nextFreq = (entry.freqMhz + freqDelta).coerceIn(1, maxFreq)
+                val nextVolt = (entry.volt + voltDelta).coerceIn(OppValidator.MIN_CPU_VOLT_10UV, maxVolt)
                 val nextPosdiv = if (nextFreq >= 1500) 0 else if (nextFreq >= 800) 1 else 2
                 entry.copy(freqMhz = nextFreq, volt = nextVolt, posdiv = nextPosdiv)
               } else {
@@ -333,38 +336,10 @@ class OppEditorViewModel : ViewModel() {
     val doc = _uiState.value.cpuDocument ?: return
     val table = doc.tables.firstOrNull { it.cluster == cluster } ?: return
     val entry = table.entries.getOrNull(index) ?: return
-    val newFreq = (entry.freqMhz + freqDeltaMhz).coerceIn(1, McupmCodec.MAX_FREQ_MHZ)
-    val newVolt = (entry.volt + voltDelta10uV).coerceIn(45_000, McupmCodec.MAX_VOLT_10UV)
+    val maxFreq = OppValidator.getMaxFreqMhz(cluster)
+    val newFreq = (entry.freqMhz + freqDeltaMhz).coerceIn(1, maxFreq)
+    val newVolt = (entry.volt + voltDelta10uV).coerceIn(OppValidator.MIN_CPU_VOLT_10UV, OppValidator.MAX_CPU_VOLT_10UV)
     updateCpuEntry(cluster, index, newFreq, newVolt, entry.posdiv, sync)
-  }
-
-  fun applyBulkCpuVoltOffset(cluster: CpuCluster, deltaMv: Int) {
-    val doc = _uiState.value.cpuDocument ?: return
-    val delta10uV = deltaMv * 100
-    pushCpuUndo(doc)
-
-    val updatedTables =
-      doc.tables.map { tbl ->
-        if (tbl.cluster != cluster) {
-          tbl
-        } else {
-          val updatedEntries =
-            tbl.entries.map { entry ->
-              val nextVolt = (entry.volt + delta10uV).coerceIn(45_000, McupmCodec.MAX_VOLT_10UV)
-              entry.copy(volt = nextVolt)
-            }
-          tbl.copy(entries = updatedEntries)
-        }
-      }
-
-    val signLabel = if (deltaMv > 0) "+$deltaMv" else "$deltaMv"
-    _uiState.update {
-      it.copy(
-        cpuDocument = doc.copy(tables = updatedTables),
-        cpuUndoStackSize = cpuUndoStack.size,
-        statusMessage = "Applied $signLabel mV to all ${cluster.shortTitle} levels",
-      )
-    }
   }
 
   fun revertCpuEntry(cluster: CpuCluster, index: Int) {
@@ -442,7 +417,7 @@ class OppEditorViewModel : ViewModel() {
             power = entry.origPower,
           )
         } else if (sync) {
-          val nextFreqKhz = (entry.freqKhz + freqDeltaKhz).coerceIn(1000L, 2000_000L)
+          val nextFreqKhz = (entry.freqKhz + freqDeltaKhz).coerceIn(OppValidator.GPU_CUSTOM_MIN_FREQ_KHZ, OppValidator.GPU_CUSTOM_MAX_FREQ_KHZ)
           val nextVolt = (entry.volt + voltDelta).coerceIn(OppValidator.GPU_CUSTOM_MIN_VOLT_10UV, OppValidator.GPU_CUSTOM_MAX_VOLT_10UV)
           val nextVsram = (entry.vsram + vsramDelta).coerceIn(OppValidator.GPU_CUSTOM_MIN_VOLT_10UV, OppValidator.GPU_CUSTOM_MAX_VOLT_10UV)
           entry.copy(
@@ -485,39 +460,10 @@ class OppEditorViewModel : ViewModel() {
   ) {
     val doc = _uiState.value.gpuDocument ?: return
     val entry = doc.entries.getOrNull(index) ?: return
-    val newFreq = (entry.freqKhz + freqDeltaKhz).coerceIn(1000L, 2000_000L)
+    val newFreq = (entry.freqKhz + freqDeltaKhz).coerceIn(OppValidator.GPU_CUSTOM_MIN_FREQ_KHZ, OppValidator.GPU_CUSTOM_MAX_FREQ_KHZ)
     val newVolt = (entry.volt + voltDelta10uV).coerceIn(OppValidator.GPU_CUSTOM_MIN_VOLT_10UV, OppValidator.GPU_CUSTOM_MAX_VOLT_10UV)
     val newVsram = (entry.vsram + vsramDelta10uV).coerceIn(OppValidator.GPU_CUSTOM_MIN_VOLT_10UV, OppValidator.GPU_CUSTOM_MAX_VOLT_10UV)
     updateGpuEntry(index, newFreq, newVolt, newVsram, entry.posdiv, entry.vaging, sync)
-  }
-
-  fun applyBulkGpuVoltOffset(deltaMv: Int) {
-    val doc = _uiState.value.gpuDocument ?: return
-    val delta10uV = deltaMv * 100L
-    pushGpuUndo(doc)
-
-    val updatedEntries =
-      doc.entries.map { entry ->
-        val nextVolt =
-          (entry.volt + delta10uV).coerceIn(
-            OppValidator.GPU_CUSTOM_MIN_VOLT_10UV,
-            OppValidator.GPU_CUSTOM_MAX_VOLT_10UV,
-          )
-        val nextVsram = maxOf(entry.vsram, nextVolt).coerceIn(
-          OppValidator.GPU_CUSTOM_MIN_VOLT_10UV,
-          OppValidator.GPU_CUSTOM_MAX_VOLT_10UV,
-        )
-        entry.copy(volt = nextVolt, vsram = nextVsram)
-      }
-
-    val signLabel = if (deltaMv > 0) "+$deltaMv" else "$deltaMv"
-    _uiState.update {
-      it.copy(
-        gpuDocument = doc.copy(entries = updatedEntries),
-        gpuUndoStackSize = gpuUndoStack.size,
-        statusMessage = "Applied $signLabel mV to all GPU levels (VSRAM auto-clamped)",
-      )
-    }
   }
 
   fun revertGpuEntry(index: Int) {

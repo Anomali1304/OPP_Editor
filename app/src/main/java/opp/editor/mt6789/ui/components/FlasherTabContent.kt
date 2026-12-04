@@ -4,7 +4,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,7 +39,6 @@ import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -61,7 +59,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -73,6 +70,7 @@ import opp.editor.mt6789.model.FlashPartition
 import opp.editor.mt6789.model.FlashProgress
 import opp.editor.mt6789.model.FlashSlotTarget
 import opp.editor.mt6789.model.OppDocument
+import opp.editor.mt6789.ui.theme.AppMonoFont
 import opp.editor.mt6789.util.Formatters
 
 @Composable
@@ -126,7 +124,7 @@ fun FlasherTabContent(
       item {
         Card(
           colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-          shape = RoundedCornerShape(18.dp),
+          shape = MaterialTheme.shapes.medium,
         ) {
           Column(
             modifier = Modifier.fillMaxWidth().padding(16.dp),
@@ -176,7 +174,7 @@ fun FlasherTabContent(
 
             Surface(
               color = MaterialTheme.colorScheme.surfaceContainer,
-              shape = RoundedCornerShape(12.dp),
+              shape = RoundedCornerShape(14.dp),
               modifier = Modifier.fillMaxWidth(),
             ) {
               Column(
@@ -193,9 +191,14 @@ fun FlasherTabContent(
                   )
                   Text(
                     text =
-                      "${Formatters.formatFileSize(loadedCpuDoc.originalBytes.size.toLong())} · ${loadedCpuDoc.visibleModifiedCount} edited row(s)",
+                      "${Formatters.formatFileSize(loadedCpuDoc.originalBytes.size.toLong())} · ${loadedCpuDoc.visibleModifiedCount} edited level(s)",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
+                    color =
+                      if (loadedCpuDoc.visibleModifiedCount > 0) {
+                        MaterialTheme.colorScheme.primary
+                      } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                      },
                   )
                 } else if (selectedImageName != null && selectedImageSizeBytes != null) {
                   Text(
@@ -219,9 +222,9 @@ fun FlasherTabContent(
                   Text(
                     text =
                       if (selectedPartition == FlashPartition.MCUPM) {
-                        "Pick an mcupm.img file or use your edits from the CPU tab."
+                        "Select mcupm.img from storage or use your edits from the CPU tab."
                       } else {
-                        "Pick a vendor_dlkm.img file to flash."
+                        "Select vendor_dlkm.img from storage to flash."
                       },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -234,18 +237,18 @@ fun FlasherTabContent(
               modifier = Modifier.fillMaxWidth(),
               horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-              OutlinedButton(
+              FilledTonalButton(
                 onClick = onPickImageFile,
                 enabled = !isFlashing,
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("flasher_pick_file_button"),
               ) {
                 Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(8.dp))
                 Text("Select File", maxLines = 1, overflow = TextOverflow.Ellipsis)
               }
 
               if (selectedPartition == FlashPartition.MCUPM && loadedCpuDoc != null) {
-                Button(
+                OutlinedButton(
                   onClick = onUseEditorCpuImage,
                   enabled = !isFlashing && !useEditorCpuDocument,
                   modifier =
@@ -253,14 +256,9 @@ fun FlasherTabContent(
                       .weight(1f)
                       .heightIn(min = 48.dp)
                       .testTag("flasher_use_editor_cpu_button"),
-                  colors =
-                    ButtonDefaults.buttonColors(
-                      containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                      contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                    ),
                 ) {
                   Icon(Icons.Rounded.EditNote, contentDescription = null, modifier = Modifier.size(18.dp))
-                  Spacer(Modifier.width(6.dp))
+                  Spacer(Modifier.width(8.dp))
                   Text("From Editor", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
               }
@@ -272,7 +270,7 @@ fun FlasherTabContent(
       item {
         Card(
           colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-          shape = RoundedCornerShape(18.dp),
+          shape = MaterialTheme.shapes.medium,
         ) {
           Column(
             modifier = Modifier.fillMaxWidth().padding(16.dp),
@@ -288,7 +286,7 @@ fun FlasherTabContent(
               modifier =
                 Modifier
                   .fillMaxWidth()
-                  .clip(RoundedCornerShape(10.dp))
+                  .clip(MaterialTheme.shapes.small)
                   .heightIn(min = 48.dp)
                   .selectable(
                     selected = selectedSlotTarget == FlashSlotTarget.ACTIVE_ONLY,
@@ -325,7 +323,7 @@ fun FlasherTabContent(
               modifier =
                 Modifier
                   .fillMaxWidth()
-                  .clip(RoundedCornerShape(10.dp))
+                  .clip(MaterialTheme.shapes.small)
                   .heightIn(min = 48.dp)
                   .selectable(
                     selected = selectedSlotTarget == FlashSlotTarget.BOTH_SLOTS,
@@ -440,7 +438,6 @@ fun FlasherTabContent(
                 .fillMaxWidth()
                 .heightIn(min = 52.dp)
                 .testTag("flasher_execute_with_backup_button"),
-            shape = RoundedCornerShape(14.dp),
           ) {
             if (isFlashing) {
               CircularProgressIndicator(
@@ -465,19 +462,11 @@ fun FlasherTabContent(
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
                 .testTag("flasher_execute_without_backup_button"),
-            shape = RoundedCornerShape(14.dp),
           ) {
             Icon(Icons.Rounded.FlashOn, contentDescription = null, modifier = Modifier.size(19.dp))
             Spacer(Modifier.width(8.dp))
             Text("Flash without Backup")
           }
-
-          Text(
-            text = "Backups are saved to ${RootFlasher.BACKUP_DIR_PATH}",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 4.dp),
-          )
         }
       }
 
@@ -498,7 +487,7 @@ fun FlasherTabContent(
                       MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
                     },
                 ),
-              shape = RoundedCornerShape(18.dp),
+              shape = MaterialTheme.shapes.medium,
             ) {
               Column(
                 modifier = Modifier.fillMaxWidth().padding(16.dp),
@@ -530,7 +519,7 @@ fun FlasherTabContent(
                   Text(
                     text = line,
                     style = MaterialTheme.typography.bodySmall,
-                    fontFamily = FontFamily.Monospace,
+                    fontFamily = AppMonoFont,
                   )
                 }
 
@@ -563,7 +552,7 @@ fun FlasherTabContent(
         item {
           Card(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-            shape = RoundedCornerShape(18.dp),
+            shape = MaterialTheme.shapes.medium,
           ) {
             Column(
               modifier = Modifier.fillMaxWidth().padding(16.dp),
@@ -575,8 +564,9 @@ fun FlasherTabContent(
                 verticalAlignment = Alignment.CenterVertically,
               ) {
                 Row(
+                  modifier = Modifier.weight(1f),
                   verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                   Icon(
                     Icons.Rounded.History,
@@ -584,12 +574,22 @@ fun FlasherTabContent(
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(20.dp),
                   )
-                  Text(
-                    text = "Saved Backups",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                  )
+                  Column {
+                    Text(
+                      text = "Saved Backups",
+                      style = MaterialTheme.typography.titleSmall,
+                      fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                      text = RootFlasher.BACKUP_DIR_PATH,
+                      style = MaterialTheme.typography.labelSmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                  }
                 }
+                Spacer(Modifier.width(8.dp))
                 FilledTonalIconButton(
                   onClick = onRefreshBackups,
                   enabled = !isLoadingBackups && !isFlashing,
@@ -609,7 +609,7 @@ fun FlasherTabContent(
 
               if (availableBackups.isEmpty()) {
                 Text(
-                  text = "No partition backups found yet. Flashing with backup will save them automatically.",
+                  text = "No backups found yet. Use Flash with Backup to save one automatically.",
                   style = MaterialTheme.typography.bodySmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -617,7 +617,7 @@ fun FlasherTabContent(
                 availableBackups.forEach { backup ->
                   Surface(
                     color = MaterialTheme.colorScheme.surfaceContainer,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth(),
                   ) {
                     Row(
@@ -674,7 +674,7 @@ private fun DeviceStatusStrip(
       CardDefaults.cardColors(
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
       ),
-    shape = RoundedCornerShape(18.dp),
+    shape = MaterialTheme.shapes.medium,
   ) {
     Row(
       modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
@@ -807,13 +807,7 @@ private fun PartitionChoiceCard(
       } else {
         MaterialTheme.colorScheme.onSurface
       },
-    shape = RoundedCornerShape(12.dp),
-    border =
-      if (selected) {
-        BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
-      } else {
-        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-      },
+    shape = RoundedCornerShape(14.dp),
     modifier = modifier.heightIn(min = 66.dp).testTag(testTag),
   ) {
     Row(

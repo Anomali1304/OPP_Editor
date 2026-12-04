@@ -1,6 +1,7 @@
 package opp.editor.mt6789.binary
 
 import kotlin.math.abs
+import opp.editor.mt6789.model.CpuCluster
 import opp.editor.mt6789.model.CpuOppTable
 import opp.editor.mt6789.model.GpuOppEntry
 import opp.editor.mt6789.model.OppDocument
@@ -16,10 +17,19 @@ object OppValidator {
 
   private const val MAX_U32 = 0xFFFF_FFFFL
   const val GPU_CUSTOM_MIN_FREQ_KHZ = 187_500L
-  const val GPU_CUSTOM_MAX_FREQ_KHZ = 1_900_000L
+  const val GPU_CUSTOM_MAX_FREQ_KHZ = 1_750_000L // 1750 MHz
   const val GPU_CUSTOM_MIN_VOLT_10UV = 50_000L
-  const val GPU_CUSTOM_MAX_VOLT_10UV = 129_300L
+  const val GPU_CUSTOM_MAX_VOLT_10UV = 120_000L // 1200 mV
   const val GPU_MAX_VSRAM_STEP_10UV = 20_000L
+
+  const val MAX_CPU_VOLT_10UV = 120_000 // 1200 mV
+  const val MIN_CPU_VOLT_10UV = 45_000 // 450 mV
+  const val MIN_CPU_FREQ_MHZ = 100
+
+  fun getMaxFreqMhz(cluster: CpuCluster): Int = when (cluster) {
+    CpuCluster.BUS -> 4000
+    CpuCluster.LITTLE_CPU, CpuCluster.BIG_CPU -> 2725
+  }
 
   fun validateCpuEdit(
     table: CpuOppTable,
@@ -31,16 +41,17 @@ object OppValidator {
     if (index < 0 || index >= table.entries.size) {
       return ValidationResult(false, "Row index $index out of range.")
     }
-    if (freqMhz !in 1..McupmCodec.MAX_FREQ_MHZ) {
+    val maxFreq = getMaxFreqMhz(table.cluster)
+    if (freqMhz !in 1..maxFreq) {
       return ValidationResult(
         false,
-        "Frequency must be between 1 and ${McupmCodec.MAX_FREQ_MHZ} MHz.",
+        "Frequency must be between 1 and $maxFreq MHz.",
       )
     }
-    if (volt !in 1..McupmCodec.MAX_VOLT_10UV) {
+    if (volt !in 1..MAX_CPU_VOLT_10UV) {
       return ValidationResult(
         false,
-        "Voltage must be between 1 and ${Formatters.formatMv(McupmCodec.MAX_VOLT_10UV)}.",
+        "Voltage must be between 1 and ${Formatters.formatMv(MAX_CPU_VOLT_10UV)}.",
       )
     }
     if (posdiv !in 0..McupmCodec.MAX_POSDIV) {
@@ -120,14 +131,23 @@ object OppValidator {
     if (index < 0 || index >= entries.size) {
       return ValidationResult(false, "Row index $index out of range.")
     }
-    if (freqKhz !in 0L..MAX_U32) {
-      return ValidationResult(false, "Frequency value is out of range.")
+    if (freqKhz !in GPU_CUSTOM_MIN_FREQ_KHZ..GPU_CUSTOM_MAX_FREQ_KHZ) {
+      return ValidationResult(
+        false,
+        "Frequency must be between ${Formatters.formatKhzToMhz(GPU_CUSTOM_MIN_FREQ_KHZ)} and ${Formatters.formatKhzToMhz(GPU_CUSTOM_MAX_FREQ_KHZ)}.",
+      )
     }
-    if (volt !in 0L..MAX_U32) {
-      return ValidationResult(false, "Voltage value is out of range.")
+    if (volt !in GPU_CUSTOM_MIN_VOLT_10UV..GPU_CUSTOM_MAX_VOLT_10UV) {
+      return ValidationResult(
+        false,
+        "Voltage must be between ${Formatters.formatMv(GPU_CUSTOM_MIN_VOLT_10UV)} and ${Formatters.formatMv(GPU_CUSTOM_MAX_VOLT_10UV)}.",
+      )
     }
-    if (vsram !in 0L..MAX_U32) {
-      return ValidationResult(false, "VSRAM voltage is out of range.")
+    if (vsram !in GPU_CUSTOM_MIN_VOLT_10UV..GPU_CUSTOM_MAX_VOLT_10UV) {
+      return ValidationResult(
+        false,
+        "VSRAM must be between ${Formatters.formatMv(GPU_CUSTOM_MIN_VOLT_10UV)} and ${Formatters.formatMv(GPU_CUSTOM_MAX_VOLT_10UV)}.",
+      )
     }
     if (posdiv !in 0L..MAX_U32) {
       return ValidationResult(false, "Divider value is out of range.")
@@ -168,13 +188,14 @@ object OppValidator {
       is OppDocument.CpuMcupmDocument -> {
         for (table in document.tables) {
           val entries = table.entries
+          val maxFreq = getMaxFreqMhz(table.cluster)
           for (i in entries.indices) {
             val e = entries[i]
-            if (e.freqMhz !in 1..McupmCodec.MAX_FREQ_MHZ) {
-              return ValidationResult(false, "${table.cluster.shortTitle} #$i: invalid freq.")
+            if (e.freqMhz !in 1..maxFreq) {
+              return ValidationResult(false, "${table.cluster.shortTitle} #$i: freq exceeds $maxFreq MHz limit.")
             }
-            if (e.volt !in 1..McupmCodec.MAX_VOLT_10UV) {
-              return ValidationResult(false, "${table.cluster.shortTitle} #$i: volt overflows 17 bits.")
+            if (e.volt !in 1..MAX_CPU_VOLT_10UV) {
+              return ValidationResult(false, "${table.cluster.shortTitle} #$i: volt exceeds ${Formatters.formatMv(MAX_CPU_VOLT_10UV)}.")
             }
             if (e.posdiv !in 0..McupmCodec.MAX_POSDIV) {
               return ValidationResult(false, "${table.cluster.shortTitle} #$i: invalid posdiv.")

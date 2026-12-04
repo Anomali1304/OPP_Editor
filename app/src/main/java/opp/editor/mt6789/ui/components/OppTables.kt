@@ -1,7 +1,6 @@
 package opp.editor.mt6789.ui.components
 
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,9 +20,12 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PrimaryTabRow
@@ -50,10 +52,10 @@ import androidx.compose.ui.unit.lerp
 import kotlin.math.abs
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
-import opp.editor.mt6789.binary.McupmCodec
 import opp.editor.mt6789.binary.OppValidator
 import opp.editor.mt6789.model.CpuCluster
 import opp.editor.mt6789.model.OppDocument
+import opp.editor.mt6789.ui.theme.AppMonoFont
 import opp.editor.mt6789.util.Formatters
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -65,7 +67,6 @@ fun CpuOppTabContent(
   onEditingEntryChange: (Int?) -> Unit,
   onSelectCpuCluster: (CpuCluster) -> Unit,
   onUpdateCpuEntry: (CpuCluster, Int, Int, Int, Int, Boolean) -> String?,
-  onApplyBulkCpuVoltOffset: (CpuCluster, Int) -> Unit,
   onRevertCpuEntry: (CpuCluster, Int) -> Unit,
 ) {
   val selectedIndex =
@@ -162,54 +163,20 @@ fun CpuOppTabContent(
         val currentTable = document.tables[page]
         val visibleRows = currentTable.visibleEntries
         val tabListState = rememberLazyListState()
-
-        val chartPoints = visibleRows.map { Pair(it.freqMhz.toFloat(), it.volt.toFloat() / 100f) }
-        val origPoints = visibleRows.map {
-          val orig = McupmCodec.decodeWord0(it.originalWord0)
-          Pair(orig.freqMhz.toFloat(), orig.volt.toFloat() / 100f)
-        }
+        val maxFreq = OppValidator.getMaxFreqMhz(currentTable.cluster)
 
         LazyColumn(
           state = tabListState,
-          contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
-          verticalArrangement = Arrangement.spacedBy(8.dp),
+          contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 152.dp),
+          verticalArrangement = Arrangement.spacedBy(10.dp),
           modifier = Modifier.fillMaxSize(),
         ) {
-          item(key = "cpu_chart_${currentTable.cluster.name}") {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-              OppLineChart(
-                points = chartPoints,
-                originalPoints = origPoints,
-              )
-              Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth(),
-              ) {
-                Row(
-                  modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                  Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                      text = "Sync Mode",
-                      style = MaterialTheme.typography.titleSmall,
-                      fontWeight = FontWeight.Medium,
-                    )
-                    Text(
-                      text = if (syncMode) "Sync on: Shift other OPPs together" else "Sync off: Modify this level only",
-                      style = MaterialTheme.typography.bodySmall,
-                      color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                  }
-                  Switch(
-                    checked = syncMode,
-                    onCheckedChange = { syncMode = it },
-                  )
-                }
-              }
-            }
+          item(key = "cpu_sync_${currentTable.cluster.name}") {
+            SyncModeCard(
+              syncMode = syncMode,
+              onToggle = { syncMode = it },
+              testTag = "cpu_inline_sync_switch_${currentTable.cluster.name.lowercase()}",
+            )
           }
 
           item(key = "cpu_summary_${currentTable.cluster.name}") {
@@ -231,11 +198,11 @@ fun CpuOppTabContent(
               testTag = "cpu_row_${entry.index}",
               onClick = { onEditingEntryChange(entry.index) },
               onFreqDelta = { deltaMhz ->
-                val newFreq = (entry.freqMhz + deltaMhz).coerceIn(1, McupmCodec.MAX_FREQ_MHZ)
+                val newFreq = (entry.freqMhz + deltaMhz).coerceIn(OppValidator.MIN_CPU_FREQ_MHZ, maxFreq)
                 onUpdateCpuEntry(currentTable.cluster, entry.index, newFreq, entry.volt, entry.posdiv, syncMode)
               },
               onVoltDelta = { delta10uV ->
-                val newVolt = (entry.volt + delta10uV).coerceIn(45_000, McupmCodec.MAX_VOLT_10UV)
+                val newVolt = (entry.volt + delta10uV).coerceIn(OppValidator.MIN_CPU_VOLT_10UV, OppValidator.MAX_CPU_VOLT_10UV)
                 onUpdateCpuEntry(currentTable.cluster, entry.index, entry.freqMhz, newVolt, entry.posdiv, syncMode)
               },
             )
@@ -274,57 +241,24 @@ fun GpuOppTabContent(
   editingEntryIndex: Int?,
   onEditingEntryChange: (Int?) -> Unit,
   onUpdateGpuEntry: (Int, Long, Long, Long, Long, Long, Boolean) -> String?,
-  onApplyBulkGpuVoltOffset: (Int) -> Unit,
   onRevertGpuEntry: (Int) -> Unit,
 ) {
   val listState = rememberLazyListState()
   var syncMode by remember { mutableStateOf(false) }
 
-  val chartPoints = document.entries.map { Pair(it.freqKhz.toFloat() / 1000f, it.volt.toFloat() / 100f) }
-  val origPoints = document.entries.map { Pair(it.origFreqKhz.toFloat() / 1000f, it.origVolt.toFloat() / 100f) }
-
   Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
     LazyColumn(
       state = listState,
-      contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
-      verticalArrangement = Arrangement.spacedBy(8.dp),
+      contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 152.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
       modifier = Modifier.widthIn(max = 720.dp).fillMaxSize(),
     ) {
-      item(key = "gpu_chart") {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-          OppLineChart(
-            points = chartPoints,
-            originalPoints = origPoints,
-          )
-          Surface(
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier.fillMaxWidth(),
-          ) {
-            Row(
-              modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-              Column(modifier = Modifier.weight(1f)) {
-                Text(
-                  text = "Sync Mode",
-                  style = MaterialTheme.typography.titleSmall,
-                  fontWeight = FontWeight.Medium,
-                )
-                Text(
-                  text = if (syncMode) "Sync on: Shift other OPPs together" else "Sync off: Modify this level only",
-                  style = MaterialTheme.typography.bodySmall,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-              }
-              Switch(
-                checked = syncMode,
-                onCheckedChange = { syncMode = it },
-              )
-            }
-          }
-        }
+      item(key = "gpu_sync") {
+        SyncModeCard(
+          syncMode = syncMode,
+          onToggle = { syncMode = it },
+          testTag = "gpu_inline_sync_switch",
+        )
       }
 
       item(key = "gpu_summary") {
@@ -351,7 +285,7 @@ fun GpuOppTabContent(
           testTag = "gpu_row_${entry.index}",
           onClick = { onEditingEntryChange(entry.index) },
           onFreqDelta = { deltaKhz ->
-            val newFreqKhz = (entry.freqKhz + deltaKhz).coerceIn(1000L, 2000_000L)
+            val newFreqKhz = (entry.freqKhz + deltaKhz).coerceIn(OppValidator.GPU_CUSTOM_MIN_FREQ_KHZ, OppValidator.GPU_CUSTOM_MAX_FREQ_KHZ)
             onUpdateGpuEntry(entry.index, newFreqKhz, entry.volt, entry.vsram, entry.posdiv, entry.vaging, syncMode)
           },
           onVoltDelta = { delta10uV ->
@@ -398,6 +332,71 @@ fun GpuOppTabContent(
 }
 
 @Composable
+private fun SyncModeCard(
+  syncMode: Boolean,
+  onToggle: (Boolean) -> Unit,
+  testTag: String,
+) {
+  Surface(
+    onClick = { onToggle(!syncMode) },
+    color =
+      if (syncMode) {
+        MaterialTheme.colorScheme.secondaryContainer
+      } else {
+        MaterialTheme.colorScheme.surfaceContainerHigh
+      },
+    shape = RoundedCornerShape(20.dp),
+    modifier = Modifier.fillMaxWidth(),
+  ) {
+    Row(
+      modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      Icon(
+        imageVector = Icons.Rounded.Sync,
+        contentDescription = null,
+        tint =
+          if (syncMode) {
+            MaterialTheme.colorScheme.onSecondaryContainer
+          } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+          },
+        modifier = Modifier.size(20.dp),
+      )
+      Column(modifier = Modifier.weight(1f)) {
+        Text(
+          text = "Sync Levels",
+          style = MaterialTheme.typography.titleSmall,
+          fontWeight = FontWeight.SemiBold,
+          color =
+            if (syncMode) {
+              MaterialTheme.colorScheme.onSecondaryContainer
+            } else {
+              MaterialTheme.colorScheme.onSurface
+            },
+        )
+        Text(
+          text = if (syncMode) "Shift other levels proportionally" else "Edit this level only",
+          style = MaterialTheme.typography.bodySmall,
+          color =
+            if (syncMode) {
+              MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+            } else {
+              MaterialTheme.colorScheme.onSurfaceVariant
+            },
+        )
+      }
+      Switch(
+        checked = syncMode,
+        onCheckedChange = onToggle,
+        modifier = Modifier.testTag(testTag),
+      )
+    }
+  }
+}
+
+@Composable
 private fun OppInlineLevelCard(
   index: Int,
   freqMhz: Int,
@@ -408,11 +407,22 @@ private fun OppInlineLevelCard(
   onFreqDelta: (Int) -> Unit,
   onVoltDelta: (Int) -> Unit,
 ) {
+  val stepperContainerColor =
+    if (isModified) {
+      MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
+    } else {
+      MaterialTheme.colorScheme.surfaceContainer
+    }
+
   Surface(
     onClick = onClick,
-    color = if (isModified) MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.4f) else MaterialTheme.colorScheme.surfaceContainerLow,
-    shape = RoundedCornerShape(16.dp),
-    border = if (isModified) BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.5f)) else null,
+    color =
+      if (isModified) {
+        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
+      } else {
+        MaterialTheme.colorScheme.surfaceContainerLow
+      },
+    shape = RoundedCornerShape(20.dp),
     modifier = Modifier.fillMaxWidth().testTag(testTag),
   ) {
     Column(
@@ -425,85 +435,62 @@ private fun OppInlineLevelCard(
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Surface(
-          color = if (isModified) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.surfaceContainerHighest,
-          shape = RoundedCornerShape(8.dp),
+          color =
+            if (isModified) {
+              MaterialTheme.colorScheme.primary
+            } else {
+              MaterialTheme.colorScheme.surfaceContainerHighest
+            },
+          shape = RoundedCornerShape(10.dp),
         ) {
           Text(
             text = "Level #${index.toString().padStart(2, '0')}",
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Bold,
-            color = if (isModified) MaterialTheme.colorScheme.onTertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+            color =
+              if (isModified) {
+                MaterialTheme.colorScheme.onPrimary
+              } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+              },
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
           )
         }
         if (isModified) {
-          Text("Edited", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary, fontWeight = FontWeight.SemiBold)
+          Text(
+            text = "Edited",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.primary,
+            fontWeight = FontWeight.SemiBold,
+          )
         }
       }
 
       Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
       ) {
-        // Frequency Stepper (MediaTek 25 MHz step)
-        Surface(
-          color = MaterialTheme.colorScheme.surfaceContainer,
-          shape = RoundedCornerShape(12.dp),
+        InlineMetricStepper(
+          valueText = "$freqMhz",
+          unitText = "MHz",
+          containerColor = stepperContainerColor,
+          decreaseDescription = "Decrease frequency",
+          increaseDescription = "Increase frequency",
+          onDecrease = { onFreqDelta(-25) },
+          onIncrease = { onFreqDelta(25) },
           modifier = Modifier.weight(1f),
-        ) {
-          Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-          ) {
-            FilledTonalButton(
-              onClick = { onFreqDelta(-25) },
-              contentPadding = PaddingValues(0.dp),
-              modifier = Modifier.size(32.dp),
-            ) { Text("-", fontWeight = FontWeight.Bold) }
+        )
 
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-              Text("$freqMhz", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-              Text("MHz", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-
-            FilledTonalButton(
-              onClick = { onFreqDelta(25) },
-              contentPadding = PaddingValues(0.dp),
-              modifier = Modifier.size(32.dp),
-            ) { Text("+", fontWeight = FontWeight.Bold) }
-          }
-        }
-
-        // Voltage Stepper (MediaTek PMIC 6.25 mV = 625 10uV step)
-        Surface(
-          color = MaterialTheme.colorScheme.surfaceContainer,
-          shape = RoundedCornerShape(12.dp),
+        InlineMetricStepper(
+          valueText = Formatters.formatMvValue(volt10uV),
+          unitText = "mV",
+          containerColor = stepperContainerColor,
+          decreaseDescription = "Decrease voltage",
+          increaseDescription = "Increase voltage",
+          onDecrease = { onVoltDelta(-625) },
+          onIncrease = { onVoltDelta(625) },
           modifier = Modifier.weight(1f),
-        ) {
-          Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-          ) {
-            FilledTonalButton(
-              onClick = { onVoltDelta(-625) },
-              contentPadding = PaddingValues(0.dp),
-              modifier = Modifier.size(32.dp),
-            ) { Text("-", fontWeight = FontWeight.Bold) }
-
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-              Text(Formatters.formatMvValue(volt10uV), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-              Text("mV", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-
-            FilledTonalButton(
-              onClick = { onVoltDelta(625) },
-              contentPadding = PaddingValues(0.dp),
-              modifier = Modifier.size(32.dp),
-            ) { Text("+", fontWeight = FontWeight.Bold) }
-          }
-        }
+        )
       }
     }
   }
@@ -523,11 +510,22 @@ private fun OppInlineGpuLevelCard(
   onVoltDelta: (Long) -> Unit,
   onVsramDelta: (Long) -> Unit,
 ) {
+  val stepperContainerColor =
+    if (isModified) {
+      MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
+    } else {
+      MaterialTheme.colorScheme.surfaceContainer
+    }
+
   Surface(
     onClick = onClick,
-    color = if (isModified) MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.4f) else MaterialTheme.colorScheme.surfaceContainerLow,
-    shape = RoundedCornerShape(16.dp),
-    border = if (isModified) BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.5f)) else null,
+    color =
+      if (isModified) {
+        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
+      } else {
+        MaterialTheme.colorScheme.surfaceContainerLow
+      },
+    shape = RoundedCornerShape(20.dp),
     modifier = Modifier.fillMaxWidth().testTag(testTag),
   ) {
     Column(
@@ -539,91 +537,238 @@ private fun OppInlineGpuLevelCard(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
           Surface(
-            color = if (isModified) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.surfaceContainerHighest,
-            shape = RoundedCornerShape(8.dp),
+            color =
+              if (isModified) {
+                MaterialTheme.colorScheme.primary
+              } else {
+                MaterialTheme.colorScheme.surfaceContainerHighest
+              },
+            shape = RoundedCornerShape(10.dp),
           ) {
             Text(
               text = "Level #${index.toString().padStart(2, '0')}",
               style = MaterialTheme.typography.labelSmall,
               fontWeight = FontWeight.Bold,
-              color = if (isModified) MaterialTheme.colorScheme.onTertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+              color =
+                if (isModified) {
+                  MaterialTheme.colorScheme.onPrimary
+                } else {
+                  MaterialTheme.colorScheme.onSurfaceVariant
+                },
               modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
             )
           }
           if (hasWarning) {
-            Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
+            Icon(
+              imageVector = Icons.Rounded.WarningAmber,
+              contentDescription = "Safety warning",
+              tint = MaterialTheme.colorScheme.error,
+              modifier = Modifier.size(16.dp),
+            )
           }
         }
         if (isModified) {
-          Text("Edited", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary, fontWeight = FontWeight.SemiBold)
+          Text(
+            text = "Edited",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.primary,
+            fontWeight = FontWeight.SemiBold,
+          )
         }
       }
 
       Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
       ) {
-        // Frequency (MediaTek 25 MHz = 25000 kHz step)
-        Surface(
-          color = MaterialTheme.colorScheme.surfaceContainer,
-          shape = RoundedCornerShape(12.dp),
+        InlineMetricStepper(
+          valueText = Formatters.formatMhzValueFromKhz(freqKhz),
+          unitText = "MHz",
+          containerColor = stepperContainerColor,
+          decreaseDescription = "Decrease GPU frequency",
+          increaseDescription = "Increase GPU frequency",
+          onDecrease = { onFreqDelta(-25000L) },
+          onIncrease = { onFreqDelta(25000L) },
           modifier = Modifier.weight(1f),
-        ) {
-          Row(
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-          ) {
-            FilledTonalButton(onClick = { onFreqDelta(-25000L) }, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(28.dp)) { Text("-", fontWeight = FontWeight.Bold) }
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-              Text(Formatters.formatMhzValueFromKhz(freqKhz), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-              Text("MHz", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            FilledTonalButton(onClick = { onFreqDelta(25000L) }, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(28.dp)) { Text("+", fontWeight = FontWeight.Bold) }
-          }
-        }
+        )
 
-        // Voltage (MediaTek PMIC 6.25 mV = 625 10uV step)
-        Surface(
-          color = MaterialTheme.colorScheme.surfaceContainer,
-          shape = RoundedCornerShape(12.dp),
+        InlineMetricStepper(
+          valueText = Formatters.formatMvValue(volt10uV),
+          unitText = "mV",
+          containerColor = stepperContainerColor,
+          decreaseDescription = "Decrease GPU voltage",
+          increaseDescription = "Increase GPU voltage",
+          onDecrease = { onVoltDelta(-625L) },
+          onIncrease = { onVoltDelta(625L) },
           modifier = Modifier.weight(1f),
-        ) {
-          Row(
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-          ) {
-            FilledTonalButton(onClick = { onVoltDelta(-625L) }, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(28.dp)) { Text("-", fontWeight = FontWeight.Bold) }
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-              Text(Formatters.formatMvValue(volt10uV), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-              Text("Volt", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            FilledTonalButton(onClick = { onVoltDelta(625L) }, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(28.dp)) { Text("+", fontWeight = FontWeight.Bold) }
-          }
-        }
+        )
+      }
 
-        // VSRAM (MediaTek PMIC 6.25 mV = 625 10uV step)
-        Surface(
-          color = MaterialTheme.colorScheme.surfaceContainer,
-          shape = RoundedCornerShape(12.dp),
-          modifier = Modifier.weight(1f),
+      Surface(
+        color = stepperContainerColor,
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        val margin10uV = vsram10uV - volt10uV
+        Row(
+          modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
         ) {
           Row(
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
-            FilledTonalButton(onClick = { onVsramDelta(-625L) }, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(28.dp)) { Text("-", fontWeight = FontWeight.Bold) }
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-              Text(Formatters.formatMvValue(vsram10uV), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-              Text("VSRAM", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+              text = "VSRAM",
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.Medium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Surface(
+              color =
+                if (margin10uV < 0L) {
+                  MaterialTheme.colorScheme.errorContainer
+                } else {
+                  MaterialTheme.colorScheme.surfaceContainerHighest
+                },
+              shape = RoundedCornerShape(8.dp),
+            ) {
+              val marginText = Formatters.formatSignedDeltaMv(vsram10uV, volt10uV)
+              Text(
+                text = if (margin10uV == 0L) "+0 mV" else marginText,
+                style = MaterialTheme.typography.labelSmall,
+                color =
+                  if (margin10uV < 0L) {
+                    MaterialTheme.colorScheme.onErrorContainer
+                  } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                  },
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+              )
             }
-            FilledTonalButton(onClick = { onVsramDelta(625L) }, contentPadding = PaddingValues(0.dp), modifier = Modifier.size(28.dp)) { Text("+", fontWeight = FontWeight.Bold) }
+          }
+
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            FilledTonalIconButton(
+              onClick = { onVsramDelta(-625L) },
+              modifier = Modifier.size(40.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.Remove,
+                contentDescription = "Decrease VSRAM",
+                modifier = Modifier.size(18.dp),
+              )
+            }
+
+            Column(
+              horizontalAlignment = Alignment.CenterHorizontally,
+              modifier = Modifier.widthIn(min = 56.dp),
+            ) {
+              Text(
+                text = Formatters.formatMvValue(vsram10uV),
+                style = MaterialTheme.typography.titleSmall.copy(
+                  fontFamily = AppMonoFont,
+                  fontFeatureSettings = "tnum",
+                ),
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false,
+              )
+              Text(
+                text = "mV",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+
+            FilledTonalIconButton(
+              onClick = { onVsramDelta(625L) },
+              modifier = Modifier.size(40.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.Add,
+                contentDescription = "Increase VSRAM",
+                modifier = Modifier.size(18.dp),
+              )
+            }
           }
         }
+      }
+    }
+  }
+}
+
+@Composable
+private fun InlineMetricStepper(
+  valueText: String,
+  unitText: String,
+  containerColor: androidx.compose.ui.graphics.Color,
+  decreaseDescription: String,
+  increaseDescription: String,
+  onDecrease: () -> Unit,
+  onIncrease: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  Surface(
+    color = containerColor,
+    shape = RoundedCornerShape(14.dp),
+    modifier = modifier,
+  ) {
+    Row(
+      modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+      FilledTonalIconButton(
+        onClick = onDecrease,
+        modifier = Modifier.size(40.dp),
+      ) {
+        Icon(
+          imageVector = Icons.Rounded.Remove,
+          contentDescription = decreaseDescription,
+          modifier = Modifier.size(18.dp),
+        )
+      }
+
+      Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
+      ) {
+        Text(
+          text = valueText,
+          style = MaterialTheme.typography.titleSmall.copy(
+            fontFamily = AppMonoFont,
+            fontFeatureSettings = "tnum",
+          ),
+          fontWeight = FontWeight.Bold,
+          maxLines = 1,
+          softWrap = false,
+        )
+        Text(
+          text = unitText,
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+
+      FilledTonalIconButton(
+        onClick = onIncrease,
+        modifier = Modifier.size(40.dp),
+      ) {
+        Icon(
+          imageVector = Icons.Rounded.Add,
+          contentDescription = increaseDescription,
+          modifier = Modifier.size(18.dp),
+        )
       }
     }
   }
@@ -646,14 +791,14 @@ private fun OppListSummaryBar(
     )
     if (modifiedCount > 0) {
       Surface(
-        color = MaterialTheme.colorScheme.tertiaryContainer,
+        color = MaterialTheme.colorScheme.primaryContainer,
         shape = RoundedCornerShape(8.dp),
       ) {
         Text(
           text = "$modifiedCount edited",
           style = MaterialTheme.typography.labelSmall,
           fontWeight = FontWeight.SemiBold,
-          color = MaterialTheme.colorScheme.onTertiaryContainer,
+          color = MaterialTheme.colorScheme.onPrimaryContainer,
           modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
         )
       }

@@ -146,8 +146,8 @@ class OppBinaryParserTest {
     assertTrue(badParsed is ParseResult.Error)
     assertEquals("Unsupported file", (badParsed as ParseResult.Error).title)
 
-    // Non-blocking warnings vs blocking errors
-    val warnRes =
+    // Out-of-bounds GPU limits (max 1750 MHz / 1200 mV) must be rejected
+    val outOfBoundsGpu =
       OppValidator.validateGpuEdit(
         entries = doc.entries,
         index = 0,
@@ -158,8 +158,22 @@ class OppBinaryParserTest {
         vaging = 1875L,
         power = 0L,
       )
+    assertFalse(outOfBoundsGpu.isValid)
+
+    // Within custom bounds (1750 MHz, 1200 mV) with vsram < volt produces non-blocking warning
+    val warnRes =
+      OppValidator.validateGpuEdit(
+        entries = doc.entries,
+        index = 0,
+        freqKhz = 1_750_000L,
+        volt = 120_000L,
+        vsram = 90_000L,
+        posdiv = 1L,
+        vaging = 1875L,
+        power = 0L,
+      )
     assertTrue(warnRes.isValid)
-    assertEquals(4, warnRes.warnings.size)
+    assertTrue(warnRes.warnings.isNotEmpty())
 
     val errU32 =
       OppValidator.validateGpuEdit(

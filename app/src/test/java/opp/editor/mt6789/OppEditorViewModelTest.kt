@@ -25,7 +25,7 @@ import org.junit.Test
 class OppEditorViewModelTest {
 
   @Test
-  fun `initial tab is Home, visibleEntries hides dup row, and bulk offset updates with undo`() {
+  fun `initial tab is Home, visibleEntries hides dup row, and sync update works with undo`() {
     val bytes = buildStockMcupm()
     val parsed = (McupmParser.parse("mcupm.img", bytes) as ParseResult.Success).document
       as OppDocument.CpuMcupmDocument
@@ -42,12 +42,21 @@ class OppEditorViewModelTest {
     assertEquals(24, littleTable.visibleEntries.size)
     assertFalse(littleTable.visibleEntries.any { it.isDup })
 
+    val origTopFreq = littleTable.entries[0].freqMhz
     val origTopVolt = littleTable.entries[0].volt
-    vm.applyBulkCpuVoltOffset(CpuCluster.LITTLE_CPU, -25)
+    val err = vm.updateCpuEntry(
+      cluster = CpuCluster.LITTLE_CPU,
+      index = 0,
+      freqMhz = origTopFreq,
+      volt = origTopVolt - 2500,
+      posdiv = littleTable.entries[0].posdiv,
+      sync = true,
+    )
+    assertNull(err)
     assertEquals(1, vm.uiState.value.undoStackSize)
 
-    val afterBulk = vm.uiState.value.cpuDocument!!
-    val updatedLittle = afterBulk.tables.first { it.cluster == CpuCluster.LITTLE_CPU }
+    val afterSync = vm.uiState.value.cpuDocument!!
+    val updatedLittle = afterSync.tables.first { it.cluster == CpuCluster.LITTLE_CPU }
     assertEquals(origTopVolt - 2500, updatedLittle.entries[0].volt)
     assertEquals(updatedLittle.entries[23].word0, updatedLittle.entries[24].word0)
 
@@ -250,6 +259,30 @@ class OppEditorViewModelTest {
     // Verify last row duplicate mirroring
     assertEquals(littleAfter.entries[littleAfter.entries.size - 2].freqMhz, littleAfter.entries.last().freqMhz)
     assertEquals(littleAfter.entries[littleAfter.entries.size - 2].volt, littleAfter.entries.last().volt)
+  }
+
+  @Test
+  fun `viewModel enforces updated cpu and bus hardware limits`() {
+    val bytes = buildStockMcupm()
+    val parsed = (McupmParser.parse("mcupm.img", bytes) as ParseResult.Success).document
+      as OppDocument.CpuMcupmDocument
+
+    val vm = OppEditorViewModel()
+    vm.loadParsedDocument(parsed)
+
+    // Little CPU: max 2725 MHz, 1200 mV (120000 10uV)
+    assertNull(vm.updateCpuEntry(CpuCluster.LITTLE_CPU, 0, 2725, 120_000, 0))
+    assertNotNull(vm.updateCpuEntry(CpuCluster.LITTLE_CPU, 0, 2726, 120_000, 0))
+    assertNotNull(vm.updateCpuEntry(CpuCluster.LITTLE_CPU, 0, 2725, 120_625, 0))
+
+    // Big CPU: max 2725 MHz, 1200 mV
+    assertNull(vm.updateCpuEntry(CpuCluster.BIG_CPU, 0, 2725, 120_000, 0))
+    assertNotNull(vm.updateCpuEntry(CpuCluster.BIG_CPU, 0, 2750, 120_000, 0))
+
+    // BUS: max 4000 MHz, 1200 mV
+    assertNull(vm.updateCpuEntry(CpuCluster.BUS, 0, 4000, 120_000, 0))
+    assertNotNull(vm.updateCpuEntry(CpuCluster.BUS, 0, 4025, 120_000, 0))
+    assertNotNull(vm.updateCpuEntry(CpuCluster.BUS, 0, 4000, 120_625, 0))
   }
 
   private fun buildStockMcupm(): ByteArray {

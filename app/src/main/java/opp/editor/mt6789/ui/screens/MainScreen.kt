@@ -2,20 +2,20 @@ package opp.editor.mt6789.ui.screens
 
 import androidx.activity.BackEventCompat
 import androidx.activity.compose.PredictiveBackHandler
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,8 +23,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
@@ -46,10 +49,10 @@ import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material3.Button
+import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -61,8 +64,8 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -80,11 +83,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -107,12 +109,6 @@ import opp.editor.mt6789.ui.components.GpuOppTabContent
 import opp.editor.mt6789.ui.components.HomeTabContent
 import opp.editor.mt6789.viewmodel.OppEditorUiState
 
-private sealed interface TopBarHeaderState {
-  data object DefaultApp : TopBarHeaderState
-  data object Flasher : TopBarHeaderState
-  data class LoadedDoc(val doc: OppDocument) : TopBarHeaderState
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MainScreen(
@@ -124,10 +120,8 @@ fun MainScreen(
   onPickGpuFile: () -> Unit,
   onSelectCpuCluster: (CpuCluster) -> Unit,
   onUpdateCpuEntry: (CpuCluster, Int, Int, Int, Int, Boolean) -> String?,
-  onApplyBulkCpuVoltOffset: (CpuCluster, Int) -> Unit,
   onRevertCpuEntry: (CpuCluster, Int) -> Unit,
   onUpdateGpuEntry: (Int, Long, Long, Long, Long, Long, Boolean) -> String?,
-  onApplyBulkGpuVoltOffset: (Int) -> Unit,
   onRevertGpuEntry: (Int) -> Unit,
   onUndo: () -> Unit,
   onReset: () -> Unit,
@@ -143,7 +137,6 @@ fun MainScreen(
   onRequestFlashWithoutBackup: () -> Unit,
   onRequestManualReboot: () -> Unit,
 ) {
-  val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
   val scope = rememberCoroutineScope()
 
   var editingCpuEntryIndex by remember { mutableStateOf<Int?>(null) }
@@ -151,7 +144,10 @@ fun MainScreen(
 
   val activeDocument = uiState.document
   val isEditingSheetOpen = editingCpuEntryIndex != null || editingGpuEntryIndex != null
-  val showExportFab = activeDocument != null && uiState.selectedTab != MainTab.FLASHER
+  val showFloatingToolbar =
+    activeDocument != null &&
+      (uiState.selectedTab == MainTab.CPU || uiState.selectedTab == MainTab.GPU) &&
+      !isEditingSheetOpen
 
   val mainPagerState = rememberPagerState(
     initialPage = uiState.selectedTab.ordinal,
@@ -206,13 +202,6 @@ fun MainScreen(
     }
   }
 
-  val headerState =
-    when {
-      uiState.selectedTab == MainTab.FLASHER -> TopBarHeaderState.Flasher
-      activeDocument != null -> TopBarHeaderState.LoadedDoc(activeDocument)
-      else -> TopBarHeaderState.DefaultApp
-    }
-
   val navigateToTab: (MainTab) -> Unit = { tab ->
     editingCpuEntryIndex = null
     editingGpuEntryIndex = null
@@ -254,7 +243,15 @@ fun MainScreen(
       }
 
       Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+        val headerWindowInsets =
+          WindowInsets.safeDrawing.only(
+            WindowInsetsSides.Top +
+              if (useNavigationRail) WindowInsetsSides.End else WindowInsetsSides.Horizontal,
+          )
+
         Scaffold(
+          containerColor = MaterialTheme.colorScheme.surface,
+          contentWindowInsets = WindowInsets(0, 0, 0, 0),
           modifier =
             Modifier
               .fillMaxSize()
@@ -264,305 +261,216 @@ fun MainScreen(
                   translationX = edgeSign * backProgress * 18.dp.toPx()
                   alpha = 1f - (backProgress * 0.12f)
                 }
-              }
-              .nestedScroll(scrollBehavior.nestedScrollConnection),
-          topBar = {
-            TopAppBar(
-              title = {
-                AnimatedContent(
-                  targetState = headerState,
-                  transitionSpec = {
-                    fadeIn(tween(durationMillis = 150)) togetherWith fadeOut(tween(durationMillis = 120))
-                  },
-                  label = "topBarTitleTransition",
-                ) { state ->
-                  when (state) {
-                    TopBarHeaderState.DefaultApp -> {
-                      Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                      ) {
-                        Surface(
-                          color = MaterialTheme.colorScheme.primaryContainer,
-                          shape = CircleShape,
-                          modifier = Modifier.size(40.dp),
-                        ) {
-                          Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                              painter = painterResource(id = R.drawable.ic_launcher_foreground),
-                              contentDescription = null,
-                              tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                              modifier = Modifier.size(36.dp),
-                            )
-                          }
-                        }
-                        Text(
-                          text = stringResource(R.string.app_name),
-                          style = MaterialTheme.typography.titleLarge,
-                          fontWeight = FontWeight.Bold,
-                        )
-                      }
-                    }
-                    TopBarHeaderState.Flasher -> {
-                      Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                      ) {
-                        Surface(
-                          color = MaterialTheme.colorScheme.primaryContainer,
-                          shape = CircleShape,
-                          modifier = Modifier.size(40.dp),
-                        ) {
-                          Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                              imageVector = Icons.Rounded.FlashOn,
-                              contentDescription = null,
-                              tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                              modifier = Modifier.size(22.dp),
-                            )
-                          }
-                        }
-                        Text(
-                          text = "Partition Flasher",
-                          style = MaterialTheme.typography.titleLarge,
-                          fontWeight = FontWeight.Bold,
-                        )
-                      }
-                    }
-                    is TopBarHeaderState.LoadedDoc -> {
-                      val doc = state.doc
-                      Column {
-                        Text(
-                          text = doc.fileName,
-                          style = MaterialTheme.typography.titleMedium,
-                          maxLines = 1,
-                          overflow = TextOverflow.Ellipsis,
-                        )
-                        val subtitle =
-                          when (doc) {
-                            is OppDocument.CpuMcupmDocument -> {
-                              val mod = doc.visibleModifiedCount
-                              if (mod > 0) "$mod edited" else "Little · Big · Bus"
-                            }
-                            is OppDocument.GpuFreqDocument ->
-                              if (doc.modifiedCount > 0) "${doc.modifiedCount} edited" else "${doc.entries.size} levels (MHz / mV)"
-                          }
-                        Text(
-                          text = subtitle,
-                          style = MaterialTheme.typography.bodySmall,
-                          color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                      }
-                    }
-                  }
-                }
               },
-              actions = {
-                androidx.compose.animation.AnimatedVisibility(
-                  visible = activeDocument != null && uiState.selectedTab != MainTab.FLASHER,
-                  enter = fadeIn(tween(durationMillis = 150)),
-                  exit = fadeOut(tween(durationMillis = 120)),
-                ) {
-                  Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
-                      onClick = {
-                        when (uiState.selectedTab) {
-                          MainTab.CPU -> onPickCpuFile()
-                          MainTab.GPU -> onPickGpuFile()
-                          MainTab.HOME, MainTab.FLASHER -> Unit
-                        }
-                      },
-                      modifier = Modifier.testTag("editor_open_file_button"),
-                    ) {
-                      Icon(Icons.Rounded.FolderOpen, contentDescription = "Open file")
-                    }
-                    IconButton(
-                      onClick = onUndo,
-                      enabled = uiState.undoStackSize > 0,
-                      modifier = Modifier.testTag("editor_undo_button"),
-                    ) {
-                      Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = "Undo")
-                    }
-                    IconButton(
-                      onClick = onReset,
-                      enabled = (activeDocument?.modifiedCount ?: 0) > 0,
-                      modifier = Modifier.testTag("editor_reset_button"),
-                    ) {
-                      Icon(Icons.Rounded.Restore, contentDescription = "Reset")
-                    }
-                    IconButton(
-                      onClick = onExport,
-                      modifier = Modifier.testTag("editor_export_button"),
-                    ) {
-                      Icon(
-                        Icons.Rounded.Save,
-                        contentDescription = stringResource(R.string.action_export),
-                        tint = MaterialTheme.colorScheme.primary,
-                      )
-                    }
-                  }
-                }
-              },
-              colors =
-                TopAppBarDefaults.topAppBarColors(
-                  containerColor = MaterialTheme.colorScheme.surface,
-                  scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                ),
-              scrollBehavior = scrollBehavior,
-            )
-          },
-          floatingActionButton = {
-            if (useNavigationRail) {
-              androidx.compose.animation.AnimatedVisibility(
-                visible = showExportFab,
-                enter = fadeIn(tween(durationMillis = 150)),
-                exit = fadeOut(tween(durationMillis = 120)),
-              ) {
-                FloatingActionButton(
-                  onClick = onExport,
-                  containerColor = MaterialTheme.colorScheme.primaryContainer,
-                  contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                  modifier = Modifier.testTag("editor_export_fab"),
-                ) {
-                  Icon(Icons.Rounded.Save, contentDescription = stringResource(R.string.action_export))
-                }
-              }
-            }
-          },
           snackbarHost = {
+            val snackbarBottomPadding =
+              when {
+                useNavigationRail && showFloatingToolbar -> 88.dp
+                useNavigationRail -> 16.dp
+                showFloatingToolbar -> 144.dp
+                else -> 80.dp
+              }
             SnackbarHost(
               hostState = snackbarHostState,
-              modifier = Modifier.padding(bottom = if (useNavigationRail) 12.dp else 80.dp),
+              modifier = Modifier.navigationBarsPadding().padding(bottom = snackbarBottomPadding),
             )
           },
         ) { innerPadding ->
-          Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-            AnimatedVisibility(
-              visible = uiState.isLoading || uiState.isDumpingMcupm,
-              enter = fadeIn(tween(durationMillis = 150)),
-              exit = fadeOut(tween(durationMillis = 120)),
-            ) {
-              LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            }
-
+          Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
             HorizontalPager(
               state = mainPagerState,
               userScrollEnabled = true,
               beyondViewportPageCount = 1,
               modifier = Modifier.fillMaxSize(),
             ) { page ->
-              Box(modifier = Modifier.fillMaxSize()) {
-                when (MainTab.entries[page]) {
-                  MainTab.HOME -> {
-                    HomeTabContent(
-                      cpuDocument = uiState.cpuDocument,
-                      gpuDocument = uiState.gpuDocument,
-                      deviceSlotInfo = uiState.deviceSlotInfo,
-                      isProbingDevice = uiState.isProbingDevice,
-                      isDumpingMcupm = uiState.isDumpingMcupm,
-                      onNavigateToTab = navigateToTab,
-                      onPickCpuFile = onPickCpuFile,
-                      onDumpMcupmRoot = onDumpMcupmRoot,
-                      onPickGpuFile = onPickGpuFile,
-                      onProbeDevice = onProbeFlashDevice,
+              when (MainTab.entries[page]) {
+                MainTab.HOME -> {
+                  HomeTabContent(bottomPadding = if (useNavigationRail) 0.dp else 80.dp)
+                }
+
+                MainTab.CPU -> {
+                  val cpuDoc = uiState.cpuDocument
+                  Column(modifier = Modifier.fillMaxSize()) {
+                    val headerTitle = cpuDoc?.fileName ?: "CPU"
+                    val headerSubtitle =
+                      if (cpuDoc == null) {
+                        null
+                      } else {
+                        val mod = cpuDoc.visibleModifiedCount
+                        if (mod > 0) "$mod edited · Little · Big · Bus" else "Little · Big · Bus"
+                      }
+                    TabHeaderBar(
+                      title = headerTitle,
+                      subtitle = headerSubtitle,
+                      windowInsets = headerWindowInsets,
                     )
-                  }
-
-                  MainTab.CPU -> {
-                    val cpuDoc = uiState.cpuDocument
-                    if (cpuDoc == null) {
-                      EmptyTabState(
-                        title = "CPU Tables",
-                        subtitle = "Open mcupm.img from storage or dump the active partition with root.",
-                        icon = Icons.Rounded.Memory,
-                        iconBg = MaterialTheme.colorScheme.secondaryContainer,
-                        iconFg = MaterialTheme.colorScheme.onSecondaryContainer,
-                        primaryLabel = "Open File",
-                        buttonTag = "pick_cpu_file_button",
-                        onPrimaryClick = onPickCpuFile,
-                        secondaryLabel = if (uiState.isDumpingMcupm) "Dumping..." else "Dump Root",
-                        secondaryEnabled = !uiState.isDumpingMcupm,
-                        secondaryTag = "dump_cpu_root_button",
-                        onSecondaryClick = onDumpMcupmRoot,
-                      )
-                    } else {
-                      CpuOppTabContent(
-                        document = cpuDoc,
-                        selectedCpuCluster = uiState.selectedCpuCluster,
-                        editingEntryIndex = editingCpuEntryIndex,
-                        onEditingEntryChange = { editingCpuEntryIndex = it },
-                        onSelectCpuCluster = onSelectCpuCluster,
-                        onUpdateCpuEntry = onUpdateCpuEntry,
-                        onApplyBulkCpuVoltOffset = onApplyBulkCpuVoltOffset,
-                        onRevertCpuEntry = onRevertCpuEntry,
-                      )
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                      if (cpuDoc == null) {
+                        EmptyTabState(
+                          title = "CPU Table Not Loaded",
+                          subtitle = "Open mcupm.img from storage or dump the active partition to adjust frequencies and voltage.",
+                          icon = Icons.Rounded.Memory,
+                          iconBg = MaterialTheme.colorScheme.primaryContainer,
+                          iconFg = MaterialTheme.colorScheme.onPrimaryContainer,
+                          primaryLabel = "Open File",
+                          buttonTag = "pick_cpu_file_button",
+                          onPrimaryClick = onPickCpuFile,
+                          bottomPadding = if (useNavigationRail) 0.dp else 80.dp,
+                          secondaryLabel = if (uiState.isDumpingMcupm) "Dumping..." else "Dump",
+                          secondaryEnabled = !uiState.isDumpingMcupm,
+                          secondaryTag = "dump_cpu_root_button",
+                          onSecondaryClick = onDumpMcupmRoot,
+                        )
+                      } else {
+                        CpuOppTabContent(
+                          document = cpuDoc,
+                          selectedCpuCluster = uiState.selectedCpuCluster,
+                          editingEntryIndex = editingCpuEntryIndex,
+                          onEditingEntryChange = { editingCpuEntryIndex = it },
+                          onSelectCpuCluster = onSelectCpuCluster,
+                          onUpdateCpuEntry = onUpdateCpuEntry,
+                          onRevertCpuEntry = onRevertCpuEntry,
+                        )
+                      }
                     }
                   }
+                }
 
-                  MainTab.GPU -> {
-                    val gpuDoc = uiState.gpuDocument
-                    if (gpuDoc == null) {
-                      EmptyTabState(
-                        title = "GPU Table",
-                        subtitle = "Open mtk_gpufreq_mt6789.ko to adjust GPU frequencies, voltage, and VSRAM.",
-                        icon = Icons.Rounded.DeveloperBoard,
-                        iconBg = MaterialTheme.colorScheme.tertiaryContainer,
-                        iconFg = MaterialTheme.colorScheme.onTertiaryContainer,
-                        primaryLabel = "Open File",
-                        buttonTag = "pick_gpu_file_button",
-                        onPrimaryClick = onPickGpuFile,
-                      )
-                    } else {
-                      GpuOppTabContent(
-                        document = gpuDoc,
-                        editingEntryIndex = editingGpuEntryIndex,
-                        onEditingEntryChange = { editingGpuEntryIndex = it },
-                        onUpdateGpuEntry = onUpdateGpuEntry,
-                        onApplyBulkGpuVoltOffset = onApplyBulkGpuVoltOffset,
-                        onRevertGpuEntry = onRevertGpuEntry,
-                      )
+                MainTab.GPU -> {
+                  val gpuDoc = uiState.gpuDocument
+                  Column(modifier = Modifier.fillMaxSize()) {
+                    val headerTitle = gpuDoc?.fileName ?: "GPU"
+                    val headerSubtitle =
+                      if (gpuDoc == null) {
+                        null
+                      } else if (gpuDoc.modifiedCount > 0) {
+                        "${gpuDoc.modifiedCount} edited · ${gpuDoc.entries.size} levels"
+                      } else {
+                        "${gpuDoc.entries.size} levels · Voltage & VSRAM"
+                      }
+                    TabHeaderBar(
+                      title = headerTitle,
+                      subtitle = headerSubtitle,
+                      windowInsets = headerWindowInsets,
+                    )
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                      if (gpuDoc == null) {
+                        EmptyTabState(
+                          title = "GPU Table Not Loaded",
+                          subtitle = "Open mtk_gpufreq_mt6789.ko from storage to adjust frequencies, voltage, and VSRAM.",
+                          icon = Icons.Rounded.DeveloperBoard,
+                          iconBg = MaterialTheme.colorScheme.primaryContainer,
+                          iconFg = MaterialTheme.colorScheme.onPrimaryContainer,
+                          primaryLabel = "Open File",
+                          buttonTag = "pick_gpu_file_button",
+                          onPrimaryClick = onPickGpuFile,
+                          bottomPadding = if (useNavigationRail) 0.dp else 80.dp,
+                        )
+                      } else {
+                        GpuOppTabContent(
+                          document = gpuDoc,
+                          editingEntryIndex = editingGpuEntryIndex,
+                          onEditingEntryChange = { editingGpuEntryIndex = it },
+                          onUpdateGpuEntry = onUpdateGpuEntry,
+                          onRevertGpuEntry = onRevertGpuEntry,
+                        )
+                      }
                     }
                   }
+                }
 
-                  MainTab.FLASHER -> {
-                    FlasherTabContent(
-                      deviceInfo = uiState.deviceSlotInfo,
-                      isProbingDevice = uiState.isProbingDevice,
-                      selectedPartition = uiState.flashPartition,
-                      selectedSlotTarget = uiState.flashSlotTarget,
-                      selectedImageName = uiState.activeFlashSourceName,
-                      selectedImageSizeBytes =
-                        if (uiState.flashPartition == FlashPartition.MCUPM &&
-                          uiState.flashUseEditorCpuDoc &&
-                          uiState.cpuDocument != null
-                        ) {
-                          uiState.cpuDocument.originalBytes.size.toLong()
+                MainTab.FLASHER -> {
+                  Column(modifier = Modifier.fillMaxSize()) {
+                    val flashSource = uiState.activeFlashSourceName
+                    TabHeaderBar(
+                      title = "Partition Flasher",
+                      subtitle =
+                        if (flashSource != null) {
+                          "${uiState.flashPartition.partitionName} · $flashSource"
                         } else {
-                          uiState.flashPickedImageSizeBytes
+                          null
                         },
-                      useEditorCpuDocument = uiState.flashUseEditorCpuDoc,
-                      loadedCpuDoc = uiState.cpuDocument,
-                      isFlashing = uiState.isFlashing,
-                      flashProgress = uiState.flashProgress,
-                      lastFlashResult = uiState.lastFlashResult,
-                      availableBackups = uiState.availableBackups,
-                      isLoadingBackups = uiState.isLoadingBackups,
-                      onProbeDevice = onProbeFlashDevice,
-                      onRefreshBackups = onRefreshBackups,
-                      onRestoreBackup = onRestoreBackup,
-                      onSelectPartition = onSelectFlashPartition,
-                      onSelectSlotTarget = onSelectFlashSlotTarget,
-                      onPickImageFile = onPickFlashImage,
-                      onUseEditorCpuImage = onUseEditorCpuImageForFlash,
-                      onRequestFlashWithBackup = onRequestFlashWithBackup,
-                      onRequestFlashWithoutBackup = onRequestFlashWithoutBackup,
-                      onRequestManualReboot = onRequestManualReboot,
+                      windowInsets = headerWindowInsets,
                     )
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                      FlasherTabContent(
+                        deviceInfo = uiState.deviceSlotInfo,
+                        isProbingDevice = uiState.isProbingDevice,
+                        selectedPartition = uiState.flashPartition,
+                        selectedSlotTarget = uiState.flashSlotTarget,
+                        selectedImageName = uiState.activeFlashSourceName,
+                        selectedImageSizeBytes =
+                          if (uiState.flashPartition == FlashPartition.MCUPM &&
+                            uiState.flashUseEditorCpuDoc &&
+                            uiState.cpuDocument != null
+                          ) {
+                            uiState.cpuDocument.originalBytes.size.toLong()
+                          } else {
+                            uiState.flashPickedImageSizeBytes
+                          },
+                        useEditorCpuDocument = uiState.flashUseEditorCpuDoc,
+                        loadedCpuDoc = uiState.cpuDocument,
+                        isFlashing = uiState.isFlashing,
+                        flashProgress = uiState.flashProgress,
+                        lastFlashResult = uiState.lastFlashResult,
+                        availableBackups = uiState.availableBackups,
+                        isLoadingBackups = uiState.isLoadingBackups,
+                        onProbeDevice = onProbeFlashDevice,
+                        onRefreshBackups = onRefreshBackups,
+                        onRestoreBackup = onRestoreBackup,
+                        onSelectPartition = onSelectFlashPartition,
+                        onSelectSlotTarget = onSelectFlashSlotTarget,
+                        onPickImageFile = onPickFlashImage,
+                        onUseEditorCpuImage = onUseEditorCpuImageForFlash,
+                        onRequestFlashWithBackup = onRequestFlashWithBackup,
+                        onRequestFlashWithoutBackup = onRequestFlashWithoutBackup,
+                        onRequestManualReboot = onRequestManualReboot,
+                      )
+                    }
                   }
                 }
               }
             }
+
+            androidx.compose.animation.AnimatedVisibility(
+              visible = uiState.isLoading || uiState.isDumpingMcupm,
+              enter = fadeIn(tween(durationMillis = 150)),
+              exit = fadeOut(tween(durationMillis = 120)),
+              modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().fillMaxWidth(),
+            ) {
+              LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
           }
+        }
+
+        androidx.compose.animation.AnimatedVisibility(
+          visible = showFloatingToolbar,
+          enter = fadeIn(tween(durationMillis = 150)),
+          exit = fadeOut(tween(durationMillis = 120)),
+          modifier =
+            Modifier
+              .align(if (useNavigationRail) Alignment.BottomEnd else Alignment.BottomCenter)
+              .navigationBarsPadding()
+              .padding(
+                start = 16.dp,
+                end = if (useNavigationRail) 24.dp else 16.dp,
+                bottom = if (useNavigationRail) 20.dp else 80.dp,
+              ),
+        ) {
+          FloatingEditorToolbar(
+            canUndo = uiState.undoStackSize > 0,
+            canReset = (activeDocument?.modifiedCount ?: 0) > 0,
+            onOpenFile = {
+              when (uiState.selectedTab) {
+                MainTab.CPU -> onPickCpuFile()
+                MainTab.GPU -> onPickGpuFile()
+                else -> Unit
+              }
+            },
+            onUndo = onUndo,
+            onReset = onReset,
+            onExport = onExport,
+          )
         }
 
         if (!useNavigationRail) {
@@ -576,6 +484,91 @@ fun MainScreen(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
           )
         }
+      }
+    }
+  }
+}
+
+@Composable
+private fun FloatingEditorToolbar(
+  canUndo: Boolean,
+  canReset: Boolean,
+  onOpenFile: () -> Unit,
+  onUndo: () -> Unit,
+  onReset: () -> Unit,
+  onExport: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  Surface(
+    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    shape = CircleShape,
+    tonalElevation = 3.dp,
+    shadowElevation = 6.dp,
+    modifier = modifier,
+  ) {
+    Row(
+      modifier = Modifier.padding(horizontal = 6.dp, vertical = 5.dp),
+      horizontalArrangement = Arrangement.spacedBy(2.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      IconButton(
+        onClick = onOpenFile,
+        modifier = Modifier.size(44.dp).testTag("editor_open_file_button"),
+      ) {
+        Icon(
+          imageVector = Icons.Rounded.FolderOpen,
+          contentDescription = "Open File",
+          modifier = Modifier.size(20.dp),
+        )
+      }
+      IconButton(
+        onClick = onUndo,
+        enabled = canUndo,
+        modifier = Modifier.size(44.dp).testTag("editor_undo_button"),
+      ) {
+        Icon(
+          imageVector = Icons.AutoMirrored.Rounded.Undo,
+          contentDescription = "Undo",
+          modifier = Modifier.size(20.dp),
+        )
+      }
+      IconButton(
+        onClick = onReset,
+        enabled = canReset,
+        modifier = Modifier.size(44.dp).testTag("editor_reset_button"),
+      ) {
+        Icon(
+          imageVector = Icons.Rounded.Restore,
+          contentDescription = "Reset",
+          modifier = Modifier.size(20.dp),
+        )
+      }
+
+      Spacer(Modifier.width(4.dp))
+      VerticalDivider(
+        modifier = Modifier.height(24.dp),
+        color = MaterialTheme.colorScheme.outlineVariant,
+      )
+      Spacer(Modifier.width(6.dp))
+
+      Button(
+        onClick = onExport,
+        shape = CircleShape,
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+        modifier = Modifier.height(42.dp).testTag("editor_export_button"),
+      ) {
+        Icon(
+          imageVector = Icons.Rounded.Save,
+          contentDescription = null,
+          modifier = Modifier.size(18.dp),
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+          text = "Export",
+          style = MaterialTheme.typography.labelLarge,
+          fontWeight = FontWeight.SemiBold,
+          maxLines = 1,
+        )
       }
     }
   }
@@ -597,11 +590,6 @@ private fun FloatingBottomBar(
     shape = CircleShape,
     tonalElevation = 3.dp,
     shadowElevation = 6.dp,
-    border =
-      androidx.compose.foundation.BorderStroke(
-        width = 1.dp,
-        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-      ),
     modifier = modifier.widthIn(max = 400.dp).fillMaxWidth(),
   ) {
     BoxWithConstraints(modifier = Modifier.fillMaxWidth().padding(4.dp)) {
@@ -706,6 +694,45 @@ private fun tabIcon(tab: MainTab, selected: Boolean): ImageVector =
     MainTab.FLASHER -> if (selected) Icons.Rounded.FlashOn else Icons.Outlined.FlashOn
   }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TabHeaderBar(
+  title: String,
+  subtitle: String?,
+  windowInsets: WindowInsets,
+) {
+  CenterAlignedTopAppBar(
+    title = {
+      Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+      ) {
+        Text(
+          text = title,
+          style = MaterialTheme.typography.titleLarge,
+          fontWeight = FontWeight.SemiBold,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        if (subtitle != null) {
+          Text(
+            text = subtitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+      }
+    },
+    windowInsets = windowInsets,
+    colors =
+      TopAppBarDefaults.topAppBarColors(
+        containerColor = MaterialTheme.colorScheme.surface,
+      ),
+  )
+}
+
 @Composable
 private fun EmptyTabState(
   title: String,
@@ -716,72 +743,103 @@ private fun EmptyTabState(
   primaryLabel: String,
   buttonTag: String,
   onPrimaryClick: () -> Unit,
+  bottomPadding: androidx.compose.ui.unit.Dp = 80.dp,
   secondaryLabel: String? = null,
   secondaryEnabled: Boolean = true,
   secondaryTag: String = "",
   onSecondaryClick: (() -> Unit)? = null,
 ) {
   Box(
-    modifier = Modifier.fillMaxSize().padding(start = 24.dp, end = 24.dp, bottom = 96.dp),
+    modifier =
+      Modifier
+        .fillMaxSize()
+        .navigationBarsPadding()
+        .padding(start = 24.dp, end = 24.dp, bottom = bottomPadding),
     contentAlignment = Alignment.Center,
   ) {
-    Column(
-      modifier = Modifier.widthIn(max = 360.dp),
-      horizontalAlignment = Alignment.CenterHorizontally,
-      verticalArrangement = Arrangement.spacedBy(12.dp),
+    Surface(
+      color = MaterialTheme.colorScheme.surfaceContainerLow,
+      shape = MaterialTheme.shapes.large,
+      modifier = Modifier.widthIn(max = 360.dp).fillMaxWidth(),
     ) {
-      Surface(
-        color = iconBg,
-        shape = CircleShape,
-        modifier = Modifier.size(72.dp),
+      Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 28.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
       ) {
-        Box(contentAlignment = Alignment.Center) {
-          Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = iconFg,
-            modifier = Modifier.size(34.dp),
-          )
-        }
-      }
-
-      Text(
-        text = title,
-        style = MaterialTheme.typography.headlineSmall,
-        color = MaterialTheme.colorScheme.onSurface,
-      )
-
-      Text(
-        text = subtitle,
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-      )
-
-      Row(
-        modifier = Modifier.padding(top = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-      ) {
-        Button(
-          onClick = onPrimaryClick,
-          modifier = Modifier.heightIn(min = 48.dp).testTag(buttonTag),
+        Surface(
+          color = iconBg,
+          shape = CircleShape,
+          modifier = Modifier.size(64.dp),
         ) {
-          Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
-          Spacer(Modifier.width(8.dp))
-          Text(primaryLabel)
+          Box(contentAlignment = Alignment.Center) {
+            Icon(
+              imageVector = icon,
+              contentDescription = null,
+              tint = iconFg,
+              modifier = Modifier.size(30.dp),
+            )
+          }
         }
+
+        Spacer(Modifier.height(16.dp))
+
+        Text(
+          text = title,
+          style = MaterialTheme.typography.titleLarge,
+          fontWeight = FontWeight.SemiBold,
+          color = MaterialTheme.colorScheme.onSurface,
+          textAlign = TextAlign.Center,
+        )
+
+        Spacer(Modifier.height(6.dp))
+
+        Text(
+          text = subtitle,
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          textAlign = TextAlign.Center,
+        )
+
+        Spacer(Modifier.height(22.dp))
+
         if (secondaryLabel != null && onSecondaryClick != null) {
-          FilledTonalButton(
-            onClick = onSecondaryClick,
-            enabled = secondaryEnabled,
-            modifier = Modifier.heightIn(min = 48.dp).testTag(secondaryTag),
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
           ) {
-            if (!secondaryEnabled) {
-              CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-            } else {
-              Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+            Button(
+              onClick = onPrimaryClick,
+              contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+              modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag(buttonTag),
+            ) {
+              Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+              Spacer(Modifier.width(8.dp))
+              Text(primaryLabel, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
             }
+            FilledTonalButton(
+              onClick = onSecondaryClick,
+              enabled = secondaryEnabled,
+              contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+              modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag(secondaryTag),
+            ) {
+              if (!secondaryEnabled) {
+                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+              } else {
+                Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+              }
+              Spacer(Modifier.width(8.dp))
+              Text(secondaryLabel, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+            }
+          }
+        } else {
+          Button(
+            onClick = onPrimaryClick,
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(buttonTag),
+          ) {
+            Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
-            Text(secondaryLabel)
+            Text(primaryLabel, maxLines = 1, softWrap = false)
           }
         }
       }

@@ -89,14 +89,17 @@ fun CpuEditSheet(
       }
     }
 
+  val maxFreq = OppValidator.getMaxFreqMhz(table.cluster)
+  val maxVolt = OppValidator.MAX_CPU_VOLT_10UV
+
   val liveValidation =
     if (parsedFreq == null || parsedVolt10uV == null) {
       "Enter valid Frequency (MHz) and Voltage (mV) values."
     } else if (syncEnabled) {
-      if (parsedFreq !in 100..McupmCodec.MAX_FREQ_MHZ) {
-        "Frequency must be between 100 and ${McupmCodec.MAX_FREQ_MHZ} MHz."
-      } else if (parsedVolt10uV !in 45_000..McupmCodec.MAX_VOLT_10UV) {
-        "Voltage must be between 450 mV and ${Formatters.formatMv(McupmCodec.MAX_VOLT_10UV)}."
+      if (parsedFreq !in OppValidator.MIN_CPU_FREQ_MHZ..maxFreq) {
+        "Frequency must be between ${OppValidator.MIN_CPU_FREQ_MHZ} and $maxFreq MHz."
+      } else if (parsedVolt10uV !in OppValidator.MIN_CPU_VOLT_10UV..maxVolt) {
+        "Voltage must be between 450 mV and ${Formatters.formatMv(maxVolt)}."
       } else {
         null
       }
@@ -141,7 +144,7 @@ fun CpuEditSheet(
       ) {
         Column(modifier = Modifier.weight(1f)) {
           Text(
-            text = "${table.cluster.shortTitle} · Level #${entry.index}",
+            text = "${table.cluster.shortTitle} · Level #${entry.index.toString().padStart(2, '0')}",
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.SemiBold,
           )
@@ -192,8 +195,13 @@ fun CpuEditSheet(
       }
 
       Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shape = RoundedCornerShape(14.dp),
+        color =
+          if (syncEnabled) {
+            MaterialTheme.colorScheme.secondaryContainer
+          } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+          },
+        shape = RoundedCornerShape(16.dp),
         modifier = Modifier.fillMaxWidth(),
       ) {
         Row(
@@ -203,14 +211,25 @@ fun CpuEditSheet(
         ) {
           Column(modifier = Modifier.weight(1f)) {
             Text(
-              text = "Sync Mode",
+              text = "Sync Levels",
               style = MaterialTheme.typography.titleSmall,
-              fontWeight = FontWeight.Medium,
+              fontWeight = FontWeight.SemiBold,
+              color =
+                if (syncEnabled) {
+                  MaterialTheme.colorScheme.onSecondaryContainer
+                } else {
+                  MaterialTheme.colorScheme.onSurface
+                },
             )
             Text(
-              text = if (syncEnabled) "Sync on: Apply delta to all levels up to this one" else "Sync off: Modify this level only",
+              text = if (syncEnabled) "Shift other levels proportionally" else "Edit this level only",
               style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              color =
+                if (syncEnabled) {
+                  MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+                } else {
+                  MaterialTheme.colorScheme.onSurfaceVariant
+                },
             )
           }
           Switch(
@@ -239,7 +258,7 @@ fun CpuEditSheet(
           FilledTonalButton(
             onClick = {
               val cur = freqText.toIntOrNull() ?: entry.freqMhz
-              freqText = (cur + delta).coerceIn(1, McupmCodec.MAX_FREQ_MHZ).toString()
+              freqText = (cur + delta).coerceIn(1, maxFreq).toString()
               submitError = null
             },
             modifier = Modifier.weight(1f),
@@ -267,7 +286,7 @@ fun CpuEditSheet(
           FilledTonalButton(
             onClick = {
               val cur10uV = Formatters.parseMvTo10uV(voltMvText) ?: entry.volt.toLong()
-              val next10uV = (cur10uV + delta10uV).coerceIn(100L, McupmCodec.MAX_VOLT_10UV.toLong())
+              val next10uV = (cur10uV + delta10uV).coerceIn(100L, maxVolt.toLong())
               voltMvText = Formatters.formatMvValue(next10uV)
               submitError = null
             },
@@ -332,7 +351,7 @@ fun CpuEditSheet(
           modifier = Modifier.weight(1f).testTag("apply_cpu_edit_button"),
         ) {
           Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-          Spacer(Modifier.width(6.dp))
+          Spacer(Modifier.width(8.dp))
           Text("Save")
         }
       }
@@ -469,7 +488,7 @@ fun GpuEditSheet(
       ) {
         Column(modifier = Modifier.weight(1f)) {
           Text(
-            text = "GPU · Level #${entry.index}",
+            text = "GPU · Level #${entry.index.toString().padStart(2, '0')}",
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.SemiBold,
           )
@@ -521,8 +540,13 @@ fun GpuEditSheet(
       }
 
       Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shape = RoundedCornerShape(14.dp),
+        color =
+          if (syncEnabled) {
+            MaterialTheme.colorScheme.secondaryContainer
+          } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+          },
+        shape = RoundedCornerShape(16.dp),
         modifier = Modifier.fillMaxWidth(),
       ) {
         Row(
@@ -532,14 +556,25 @@ fun GpuEditSheet(
         ) {
           Column(modifier = Modifier.weight(1f)) {
             Text(
-              text = "Sync Mode",
+              text = "Sync Levels",
               style = MaterialTheme.typography.titleSmall,
-              fontWeight = FontWeight.Medium,
+              fontWeight = FontWeight.SemiBold,
+              color =
+                if (syncEnabled) {
+                  MaterialTheme.colorScheme.onSecondaryContainer
+                } else {
+                  MaterialTheme.colorScheme.onSurface
+                },
             )
             Text(
-              text = if (syncEnabled) "Sync on: Apply delta to all levels up to this one" else "Sync off: Modify this level only",
+              text = if (syncEnabled) "Shift other levels proportionally" else "Edit this level only",
               style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              color =
+                if (syncEnabled) {
+                  MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+                } else {
+                  MaterialTheme.colorScheme.onSurfaceVariant
+                },
             )
           }
           Switch(
@@ -568,7 +603,7 @@ fun GpuEditSheet(
           FilledTonalButton(
             onClick = {
               val curKhz = Formatters.parseMhzToKhz(freqMhzText) ?: entry.freqKhz
-              val nextKhz = (curKhz + deltaMhz * 1000L).coerceAtLeast(1000L)
+              val nextKhz = (curKhz + deltaMhz * 1000L).coerceIn(OppValidator.GPU_CUSTOM_MIN_FREQ_KHZ, OppValidator.GPU_CUSTOM_MAX_FREQ_KHZ)
               freqMhzText = Formatters.formatMhzValueFromKhz(nextKhz)
               submitError = null
             },
@@ -600,7 +635,7 @@ fun GpuEditSheet(
           FilledTonalButton(
             onClick = {
               val cur10uV = Formatters.parseMvTo10uV(voltMvText) ?: entry.volt
-              val next10uV = (cur10uV + delta10uV).coerceAtLeast(100L)
+              val next10uV = (cur10uV + delta10uV).coerceIn(OppValidator.GPU_CUSTOM_MIN_VOLT_10UV, OppValidator.GPU_CUSTOM_MAX_VOLT_10UV)
               voltMvText = Formatters.formatMvValue(next10uV)
               submitError = null
             },
@@ -632,7 +667,7 @@ fun GpuEditSheet(
           FilledTonalButton(
             onClick = {
               val cur10uV = Formatters.parseMvTo10uV(vsramMvText) ?: entry.vsram
-              val next10uV = (cur10uV + delta10uV).coerceAtLeast(100L)
+              val next10uV = (cur10uV + delta10uV).coerceIn(OppValidator.GPU_CUSTOM_MIN_VOLT_10UV, OppValidator.GPU_CUSTOM_MAX_VOLT_10UV)
               vsramMvText = Formatters.formatMvValue(next10uV)
               submitError = null
             },
@@ -751,7 +786,7 @@ fun GpuEditSheet(
           modifier = Modifier.weight(1f).testTag("apply_gpu_edit_button"),
         ) {
           Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-          Spacer(Modifier.width(6.dp))
+          Spacer(Modifier.width(8.dp))
           Text("Save")
         }
       }

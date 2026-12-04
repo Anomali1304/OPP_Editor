@@ -80,7 +80,7 @@ fun ExportWarningDialog(
             )
             Text(
               text =
-                "Patches $modifiedRows modified row(s) while keeping the exact binary size. Checksums & signatures are left untouched.",
+                "Patches $modifiedRows edited level(s) while keeping the exact binary size. Checksums & signatures are left untouched.",
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -131,11 +131,6 @@ fun ExportWarningDialog(
     confirmButton = {
       Button(
         onClick = onConfirm,
-        colors =
-          ButtonDefaults.buttonColors(
-            containerColor = MaterialTheme.colorScheme.error,
-            contentColor = MaterialTheme.colorScheme.onError,
-          ),
         modifier = Modifier.testTag("confirm_export_warning_button"),
       ) {
         Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -245,7 +240,7 @@ fun FlashConfirmDialog(
         modifier = Modifier.testTag("confirm_flash_execute_button"),
       ) {
         Icon(Icons.Rounded.FlashOn, contentDescription = null, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(6.dp))
+        Spacer(Modifier.width(8.dp))
         Text("Start Flash")
       }
     },
@@ -330,7 +325,7 @@ fun RebootAfterFlashDialog(
           modifier = Modifier.testTag("flash_reboot_now_button"),
         ) {
           Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-          Spacer(Modifier.width(6.dp))
+          Spacer(Modifier.width(8.dp))
           Text("Reboot Now")
         }
       }
@@ -356,7 +351,7 @@ fun ResetConfirmDialog(
     title = { Text("Reset to original?") },
     text = {
       Text(
-        "Restore all $modifiedCount edited row(s) back to the original file values.",
+        "Restore all $modifiedCount edited level(s) back to the original file values.",
         style = MaterialTheme.typography.bodyMedium,
       )
     },
