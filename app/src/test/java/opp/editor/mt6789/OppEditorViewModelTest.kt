@@ -2,6 +2,7 @@ package opp.editor.mt6789
 
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import opp.editor.mt6789.binary.Elf64GpuParser
 import opp.editor.mt6789.binary.McupmCodec
 import opp.editor.mt6789.binary.McupmParser
 import opp.editor.mt6789.data.DeviceSlotInfo
@@ -288,6 +289,53 @@ class OppEditorViewModelTest {
     assertNull(vm.updateCpuEntry(CpuCluster.LITTLE_CPU, 0, 2500, 101_000, 0))
     val rounded = vm.uiState.value.cpuDocument!!.tables.first { it.cluster == CpuCluster.LITTLE_CPU }.entries[0].volt
     assertEquals(101_250, rounded)
+  }
+
+  @Test
+  fun `gpu dual sync shifts frequencies proportionally and syncs vsram with volt`() {
+    val bytes = OppBinaryParserTest().buildSyntheticGpuKo()
+    val parsed = (Elf64GpuParser.parse("mtk_gpufreq.ko", bytes) as ParseResult.Success).document
+      as OppDocument.GpuFreqDocument
+
+    val vm = OppEditorViewModel()
+    vm.loadParsedDocument(parsed)
+    assertEquals(MainTab.GPU, vm.uiState.value.selectedTab)
+
+    val doc = vm.uiState.value.gpuDocument!!
+    val entry0 = doc.entries[0]
+    val entry1 = doc.entries[1]
+
+    // 1. Shift frequency with syncFreq = true
+    val errFreq = vm.updateGpuEntry(
+      index = 0,
+      freqKhz = entry0.freqKhz - 25_000L,
+      volt = entry0.volt,
+      vsram = entry0.vsram,
+      posdiv = entry0.posdiv,
+      vaging = entry0.vaging,
+      syncFreq = true,
+      syncVsram = false,
+    )
+    assertNull(errFreq)
+    val docAfterFreq = vm.uiState.value.gpuDocument!!
+    assertEquals(entry0.freqKhz - 25_000L, docAfterFreq.entries[0].freqKhz)
+    assertEquals(entry1.freqKhz - 25_000L, docAfterFreq.entries[1].freqKhz)
+
+    // 2. Adjust volt with syncVsram = true
+    val errVsram = vm.updateGpuEntry(
+      index = 0,
+      freqKhz = docAfterFreq.entries[0].freqKhz,
+      volt = 80_000L,
+      vsram = 85_000L,
+      posdiv = entry0.posdiv,
+      vaging = entry0.vaging,
+      syncFreq = false,
+      syncVsram = true,
+    )
+    assertNull(errVsram)
+    val docAfterVsram = vm.uiState.value.gpuDocument!!
+    assertEquals(80_000L, docAfterVsram.entries[0].volt)
+    assertEquals(80_000L, docAfterVsram.entries[0].vsram)
   }
 
   private fun buildStockMcupm(): ByteArray {

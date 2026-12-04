@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -121,7 +122,7 @@ fun MainScreen(
   onSelectCpuCluster: (CpuCluster) -> Unit,
   onUpdateCpuEntry: (CpuCluster, Int, Int, Int, Int, Boolean) -> String?,
   onRevertCpuEntry: (CpuCluster, Int) -> Unit,
-  onUpdateGpuEntry: (Int, Long, Long, Long, Long, Long, Boolean) -> String?,
+  onUpdateGpuEntry: (Int, Long, Long, Long, Long, Long, Boolean, Boolean) -> String?,
   onRevertGpuEntry: (Int) -> Unit,
   onUndo: () -> Unit,
   onReset: () -> Unit,
@@ -280,6 +281,11 @@ fun MainScreen(
               state = mainPagerState,
               userScrollEnabled = true,
               beyondViewportPageCount = 1,
+              flingBehavior =
+                PagerDefaults.flingBehavior(
+                  state = mainPagerState,
+                  snapPositionalThreshold = 0.2f,
+                ),
               modifier = Modifier.fillMaxSize(),
             ) { page ->
               when (MainTab.entries[page]) {
@@ -353,9 +359,9 @@ fun MainScreen(
                       if (gpuDoc == null) {
                         null
                       } else if (gpuDoc.modifiedCount > 0) {
-                        "${gpuDoc.modifiedCount} edited · ${gpuDoc.entries.size} levels"
+                        "${gpuDoc.modifiedCount} edited · ${gpuDoc.entries.size} OPPs"
                       } else {
-                        "${gpuDoc.entries.size} levels · Voltage & VSRAM"
+                        "${gpuDoc.entries.size} OPPs · Voltage & VSRAM"
                       }
                     TabHeaderBar(
                       title = headerTitle,

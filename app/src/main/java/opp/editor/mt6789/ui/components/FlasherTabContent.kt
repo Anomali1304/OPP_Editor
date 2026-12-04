@@ -177,7 +177,7 @@ fun FlasherTabContent(
                   )
                   Text(
                     text =
-                      "${Formatters.formatFileSize(loadedCpuDoc.originalBytes.size.toLong())} · ${loadedCpuDoc.visibleModifiedCount} edited level(s)",
+                      "${Formatters.formatFileSize(loadedCpuDoc.originalBytes.size.toLong())} · ${loadedCpuDoc.visibleModifiedCount} edited OPP(s)",
                     style = MaterialTheme.typography.bodySmall,
                     color =
                       if (loadedCpuDoc.visibleModifiedCount > 0) {

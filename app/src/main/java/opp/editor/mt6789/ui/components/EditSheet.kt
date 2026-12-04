@@ -148,7 +148,7 @@ fun CpuEditSheet(
       ) {
         Column(modifier = Modifier.weight(1f)) {
           Text(
-            text = "${table.cluster.shortTitle} · Level #${entry.index.toString().padStart(2, '0')}",
+            text = "${table.cluster.shortTitle} · OPP #${entry.index.toString().padStart(2, '0')}",
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.SemiBold,
           )
@@ -169,7 +169,7 @@ fun CpuEditSheet(
           ) {
             Icon(
               Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-              contentDescription = "Previous level",
+              contentDescription = "Previous OPP",
             )
           }
           FilledTonalIconButton(
@@ -179,7 +179,7 @@ fun CpuEditSheet(
           ) {
             Icon(
               Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-              contentDescription = "Next level",
+              contentDescription = "Next OPP",
             )
           }
           if (entry.isModified) {
@@ -199,8 +199,8 @@ fun CpuEditSheet(
       }
 
       SheetToggleSurface(
-        title = "Sync Levels",
-        subtitle = if (syncEnabled) "Shift other levels proportionally" else "Edit this level only",
+        title = "Sync OPPs",
+        subtitle = if (syncEnabled) "Shift other OPPs proportionally" else "Edit this OPP only",
         checked = syncEnabled,
         onCheckedChange = { syncEnabled = it },
         testTag = "cpu_sync_switch",
@@ -533,7 +533,7 @@ fun GpuEditSheet(
       ) {
         Column(modifier = Modifier.weight(1f)) {
           Text(
-            text = "GPU · Level #${entry.index.toString().padStart(2, '0')}",
+            text = "GPU · OPP #${entry.index.toString().padStart(2, '0')}",
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.SemiBold,
           )
@@ -555,7 +555,7 @@ fun GpuEditSheet(
           ) {
             Icon(
               Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-              contentDescription = "Previous level",
+              contentDescription = "Previous OPP",
             )
           }
           FilledTonalIconButton(
@@ -565,7 +565,7 @@ fun GpuEditSheet(
           ) {
             Icon(
               Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-              contentDescription = "Next level",
+              contentDescription = "Next OPP",
             )
           }
           if (entry.isModified) {
@@ -585,8 +585,8 @@ fun GpuEditSheet(
       }
 
       SheetToggleSurface(
-        title = "Sync Levels",
-        subtitle = if (syncEnabled) "Shift other levels proportionally" else "Edit this level only",
+        title = "Sync OPPs",
+        subtitle = if (syncEnabled) "Shift other OPPs proportionally" else "Edit this OPP only",
         checked = syncEnabled,
         onCheckedChange = { syncEnabled = it },
         testTag = "gpu_sync_switch",

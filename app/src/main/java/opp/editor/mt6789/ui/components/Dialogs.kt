@@ -8,6 +8,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -15,17 +18,30 @@ import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -82,9 +98,9 @@ fun ExportWarningDialog(
             Text(
               text =
                 if (targetType == TargetFileType.MCUPM_IMG) {
-                  "Patches $modifiedRows edited level(s) and top-frequency mirrors while keeping the exact binary size. Recomputes the cert1 SHA-256 hash."
+                  "Patches $modifiedRows edited OPP(s) and top-frequency mirrors while keeping the exact binary size. Recomputes the cert1 SHA-256 hash."
                 } else {
-                  "Patches $modifiedRows edited level(s) while keeping the exact binary size."
+                  "Patches $modifiedRows edited OPP(s) while keeping the exact binary size."
                 },
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -363,7 +379,7 @@ fun ResetConfirmDialog(
     title = { Text("Reset to original?") },
     text = {
       Text(
-        "Restore all $modifiedCount edited level(s) back to the original file values.",
+        "Restore all $modifiedCount edited OPP(s) back to the original file values.",
         style = MaterialTheme.typography.bodyMedium,
       )
     },
@@ -384,6 +400,156 @@ fun ResetConfirmDialog(
       }
     },
   )
+}
+
+@Composable
+fun QuickValueEditDialog(
+  title: String,
+  subtitle: String,
+  initialValue: String,
+  unit: String,
+  quickDeltas: List<Pair<Double, String>> = emptyList(),
+  isDecimal: Boolean = false,
+  stepNote: String? = null,
+  onConfirm: (String) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  var textState by remember(initialValue) {
+    mutableStateOf(
+      TextFieldValue(
+        text = initialValue,
+        selection = TextRange(0, initialValue.length),
+      ),
+    )
+  }
+  val focusRequester = remember { FocusRequester() }
+
+  LaunchedEffect(Unit) {
+    focusRequester.requestFocus()
+  }
+
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    icon = {
+      Icon(
+        imageVector = Icons.Rounded.Tune,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.size(28.dp),
+      )
+    },
+    title = {
+      Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+          text = title,
+          style = MaterialTheme.typography.titleLarge,
+          fontWeight = FontWeight.SemiBold,
+        )
+        Text(
+          text = subtitle,
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+    },
+    text = {
+      Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        OutlinedTextField(
+          value = textState,
+          onValueChange = { next ->
+            val sanitized =
+              if (isDecimal) {
+                sanitizeDecimal(next.text)
+              } else {
+                next.text.filter { it.isDigit() }
+              }
+            textState = next.copy(text = sanitized)
+          },
+          label = { Text(title) },
+          suffix = { Text(unit) },
+          singleLine = true,
+          keyboardOptions =
+            KeyboardOptions(
+              keyboardType = if (isDecimal) KeyboardType.Decimal else KeyboardType.Number,
+            ),
+          modifier =
+            Modifier
+              .fillMaxWidth()
+              .focusRequester(focusRequester)
+              .testTag("quick_edit_input"),
+        )
+
+        if (quickDeltas.isNotEmpty()) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            quickDeltas.forEach { (delta, label) ->
+              FilledTonalButton(
+                onClick = {
+                  val cur = textState.text.toDoubleOrNull() ?: initialValue.toDoubleOrNull() ?: 0.0
+                  val next = (cur + delta).coerceAtLeast(0.0)
+                  val nextText =
+                    if (isDecimal) {
+                      String.format(java.util.Locale.US, "%.2f", next).trimEnd('0').trimEnd('.')
+                    } else {
+                      next.toLong().toString()
+                    }
+                  textState = TextFieldValue(nextText, TextRange(nextText.length))
+                },
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                modifier = Modifier.weight(1f).height(36.dp),
+              ) {
+                Text(label, style = MaterialTheme.typography.labelSmall)
+              }
+            }
+          }
+        }
+
+        if (stepNote != null) {
+          Text(
+            text = stepNote,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+      }
+    },
+    confirmButton = {
+      Button(
+        onClick = {
+          if (textState.text.isNotBlank()) {
+            onConfirm(textState.text)
+          }
+        },
+        modifier = Modifier.testTag("quick_edit_confirm_button"),
+      ) {
+        Text("Apply")
+      }
+    },
+    dismissButton = {
+      TextButton(
+        onClick = onDismiss,
+        modifier = Modifier.testTag("quick_edit_cancel_button"),
+      ) {
+        Text("Cancel")
+      }
+    },
+  )
+}
+
+private fun sanitizeDecimal(raw: String): String {
+  var seenDot = false
+  val sb = StringBuilder(raw.length)
+  for (ch in raw) {
+    if (ch.isDigit()) {
+      sb.append(ch)
+    } else if ((ch == '.' || ch == ',') && !seenDot) {
+      sb.append('.')
+      seenDot = true
+    }
+  }
+  return sb.toString()
 }
 
 @Composable

@@ -469,7 +469,7 @@ class OppBinaryParserTest {
     return bytes
   }
 
-  private fun buildSyntheticGpuKo(overrideGpuSize: Int = 45 * 24): ByteArray {
+  internal fun buildSyntheticGpuKo(overrideGpuSize: Int = 45 * 24): ByteArray {
     val shstrtab = StringTableBuilder()
     val strtab = StringTableBuilder()
 

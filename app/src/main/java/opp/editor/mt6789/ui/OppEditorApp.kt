@@ -87,7 +87,9 @@ fun OppEditorApp(
         onSelectCpuCluster = viewModel::selectCpuCluster,
         onUpdateCpuEntry = viewModel::updateCpuEntry,
         onRevertCpuEntry = viewModel::revertCpuEntry,
-        onUpdateGpuEntry = viewModel::updateGpuEntry,
+        onUpdateGpuEntry = { index, freqKhz, volt, vsram, posdiv, vaging, syncFreq, syncVsram ->
+          viewModel.updateGpuEntry(index, freqKhz, volt, vsram, posdiv, vaging, syncFreq, syncVsram)
+        },
         onRevertGpuEntry = viewModel::revertGpuEntry,
         onUndo = viewModel::undo,
         onReset = viewModel::requestResetToOriginal,
