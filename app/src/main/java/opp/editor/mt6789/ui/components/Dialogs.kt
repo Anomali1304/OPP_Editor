@@ -584,3 +584,44 @@ fun ErrorAlertDialog(
     },
   )
 }
+
+@Composable
+fun ExitConfirmDialog(
+  onConfirm: () -> Unit,
+  onDismiss: () -> Unit,
+) {
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    icon = {
+      Icon(
+        imageVector = Icons.Rounded.WarningAmber,
+        contentDescription = "Exit confirmation",
+        tint = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.size(30.dp),
+      )
+    },
+    title = { Text("Exit OPP Editor?") },
+    text = {
+      Text(
+        text = "Are you sure you want to exit the application?",
+        style = MaterialTheme.typography.bodyMedium,
+      )
+    },
+    confirmButton = {
+      Button(
+        onClick = onConfirm,
+        modifier = Modifier.testTag("confirm_exit_button"),
+      ) {
+        Text("Exit")
+      }
+    },
+    dismissButton = {
+      TextButton(
+        onClick = onDismiss,
+        modifier = Modifier.testTag("cancel_exit_button"),
+      ) {
+        Text("Cancel")
+      }
+    },
+  )
+}

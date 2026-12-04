@@ -384,8 +384,8 @@ class OppEditorViewModel : ViewModel() {
     vsram = vsram,
     posdiv = posdiv,
     vaging = vaging,
-    syncFreq = sync,
-    syncVsram = false,
+    sync = sync,
+    syncVsram = true,
   )
 
   fun updateGpuEntry(
@@ -395,29 +395,24 @@ class OppEditorViewModel : ViewModel() {
     vsram: Long,
     posdiv: Long = 1L,
     vaging: Long = 1875L,
-    syncFreq: Boolean = false,
-    syncVsram: Boolean = false,
+    sync: Boolean = false,
+    syncVsram: Boolean = true,
   ): String? {
     val doc = _uiState.value.gpuDocument ?: return "No GPU file loaded."
     val target = doc.entries.getOrNull(index) ?: return "Row index $index out of range."
     val roundedVolt = OppValidator.roundVoltStep(volt)
     val voltDelta = roundedVolt - target.volt
     val targetVsram =
-      if (syncVsram) {
-        val calculated =
-          if (vsram != target.vsram && volt == target.volt) {
-            OppValidator.roundVoltStep(vsram)
-          } else {
-            target.vsram + voltDelta
-          }
-        maxOf(calculated, maxOf(roundedVolt, 75_000L))
+      if (syncVsram && voltDelta != 0L) {
+        maxOf(target.vsram + voltDelta, maxOf(roundedVolt, 75_000L))
       } else {
         OppValidator.roundVoltStep(vsram)
       }
     val roundedVsram = OppValidator.roundVoltStep(targetVsram)
+    val vsramDelta = roundedVsram - target.vsram
     val freqDeltaKhz = freqKhz - target.freqKhz
 
-    if (!syncFreq) {
+    if (!sync) {
       val validation =
         OppValidator.validateGpuEdit(
           entries = doc.entries,
@@ -457,16 +452,35 @@ class OppEditorViewModel : ViewModel() {
             vaging = vaging,
             power = entry.origPower,
           )
-        } else if (syncFreq) {
+        } else if (sync) {
           val nextFreqKhz =
             (entry.freqKhz + freqDeltaKhz).coerceIn(
               OppValidator.GPU_CUSTOM_MIN_FREQ_KHZ,
               OppValidator.GPU_CUSTOM_MAX_FREQ_KHZ,
             )
+          val nextVolt =
+            OppValidator.roundVoltStep(
+              (entry.volt + voltDelta).coerceIn(
+                OppValidator.GPU_CUSTOM_MIN_VOLT_10UV,
+                OppValidator.GPU_CUSTOM_MAX_VOLT_10UV,
+              ),
+            )
+          val nextVsram =
+            if (syncVsram && voltDelta != 0L) {
+              maxOf(entry.vsram + voltDelta, maxOf(nextVolt, 75_000L))
+                .coerceIn(OppValidator.GPU_CUSTOM_MIN_VOLT_10UV, OppValidator.GPU_CUSTOM_MAX_VOLT_10UV)
+            } else {
+              OppValidator.roundVoltStep(
+                (entry.vsram + vsramDelta).coerceIn(
+                  OppValidator.GPU_CUSTOM_MIN_VOLT_10UV,
+                  OppValidator.GPU_CUSTOM_MAX_VOLT_10UV,
+                ),
+              )
+            }
           entry.copy(
             freqKhz = nextFreqKhz,
-            volt = entry.volt,
-            vsram = entry.vsram,
+            volt = nextVolt,
+            vsram = nextVsram,
             posdiv = entry.posdiv,
             vaging = entry.vaging,
             power = entry.origPower,
@@ -477,7 +491,7 @@ class OppEditorViewModel : ViewModel() {
       }
 
     val mutableEntries = updatedEntries.toMutableList()
-    if (syncFreq) {
+    if (sync) {
       for (i in 1 until mutableEntries.size) {
         if (mutableEntries[i].freqKhz > mutableEntries[i - 1].freqKhz) {
           mutableEntries[i] = mutableEntries[i].copy(freqKhz = mutableEntries[i - 1].freqKhz)
@@ -499,8 +513,8 @@ class OppEditorViewModel : ViewModel() {
     freqDeltaKhz: Long,
     voltDelta10uV: Long,
     vsramDelta10uV: Long,
-    syncFreq: Boolean = false,
-    syncVsram: Boolean = false,
+    sync: Boolean = false,
+    syncVsram: Boolean = true,
   ) {
     val doc = _uiState.value.gpuDocument ?: return
     val entry = doc.entries.getOrNull(index) ?: return
@@ -520,7 +534,7 @@ class OppEditorViewModel : ViewModel() {
       vsram = newVsram,
       posdiv = entry.posdiv,
       vaging = entry.vaging,
-      syncFreq = syncFreq,
+      sync = sync,
       syncVsram = syncVsram,
     )
   }
