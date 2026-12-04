@@ -33,6 +33,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import opp.editor.mt6789.R
 import opp.editor.mt6789.data.FlashExecutionResult
+import opp.editor.mt6789.data.RootFlasher
 import opp.editor.mt6789.model.FlashPartition
 import opp.editor.mt6789.model.FlashSlotTarget
 import opp.editor.mt6789.model.TargetFileType
@@ -207,7 +208,7 @@ fun FlashConfirmDialog(
             Text(
               text =
                 if (backupEnabled) {
-                  "Backup: Enabled (saved before flashing)"
+                  "Backup: ${RootFlasher.BACKUP_DIR_PATH}"
                 } else {
                   "Backup: Disabled (flash without backup)"
                 },

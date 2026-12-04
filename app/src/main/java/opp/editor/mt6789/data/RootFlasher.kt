@@ -317,62 +317,73 @@ object RootFlasher {
     createBackup: Boolean,
     deviceInfo: DeviceSlotInfo,
     onProgress: (FlashProgress) -> Unit = {},
+    onLog: (String) -> Unit = {},
   ): FlashExecutionResult =
     withContext(Dispatchers.IO) {
       val logs = mutableListOf<String>()
+      fun appendLog(line: String) {
+        logs += line
+        onLog(line)
+      }
+
       val backupFiles = mutableListOf<String>()
       val flashedSlots = mutableListOf<String>()
 
       val nameError = FlashPartition.validateImageFilename(source.fileName, partition)
       if (nameError != null) {
+        appendLog("ERROR: $nameError")
         return@withContext FlashExecutionResult(
           success = false,
           partition = partition,
           slotTarget = slotTarget,
           flashedSlots = emptyList(),
           backupFiles = emptyList(),
-          logs = listOf("ERROR: $nameError"),
+          logs = logs,
           errorTitle = "Unsupported file",
           errorDetail = nameError,
         )
       }
 
       if (source.sizeBytes <= 0L) {
+        appendLog("ERROR: Selected image file is empty (0 bytes).")
         return@withContext FlashExecutionResult(
           success = false,
           partition = partition,
           slotTarget = slotTarget,
           flashedSlots = emptyList(),
           backupFiles = emptyList(),
-          logs = listOf("ERROR: Selected image file is empty (0 bytes)."),
+          logs = logs,
           errorTitle = "Invalid image",
           errorDetail = "The selected image file is 0 bytes.",
         )
       }
 
       if (!deviceInfo.isRootAvailable) {
+        appendLog("ERROR: Root access (su) is unavailable.")
         return@withContext FlashExecutionResult(
           success = false,
           partition = partition,
           slotTarget = slotTarget,
           flashedSlots = emptyList(),
           backupFiles = emptyList(),
-          logs = listOf("ERROR: Root access (su) is unavailable."),
+          logs = logs,
           errorTitle = "Root required",
           errorDetail = "Root access (su) is required to access partition block devices (Magisk/KernelSU/APatch).",
         )
       }
 
       if (partition == FlashPartition.MCUPM) {
+        appendLog("- Verifying mcupm image...")
         val mcupmCheckError = validateMcupmSource(context, source)
         if (mcupmCheckError != null) {
+          appendLog("ERROR: $mcupmCheckError")
           return@withContext FlashExecutionResult(
             success = false,
             partition = partition,
             slotTarget = slotTarget,
             flashedSlots = emptyList(),
             backupFiles = emptyList(),
-            logs = listOf("ERROR: $mcupmCheckError"),
+            logs = logs,
             errorTitle = "Invalid mcupm image",
             errorDetail = mcupmCheckError,
           )
@@ -381,31 +392,33 @@ object RootFlasher {
 
       val targetSpecs =
         resolveTargetBlockSpecs(partition, slotTarget, deviceInfo).getOrElse { err ->
+          appendLog("ERROR: ${err.message}")
           return@withContext FlashExecutionResult(
             success = false,
             partition = partition,
             slotTarget = slotTarget,
             flashedSlots = emptyList(),
             backupFiles = emptyList(),
-            logs = listOf("ERROR: ${err.message}"),
+            logs = logs,
             errorTitle = "Invalid slot target",
             errorDetail = err.message ?: "This partition and slot combination is not supported.",
           )
         }
 
-      logs += "Preparing image: ${source.fileName} (${Formatters.formatFileSize(source.sizeBytes)})"
+      appendLog("- Preparing image: ${source.fileName} (${Formatters.formatFileSize(source.sizeBytes)})")
       val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
 
       if (createBackup) {
         val mkdirRes = runShell("su", "-c", "mkdir -p '$BACKUP_DIR_PATH'")
         if (mkdirRes.exitCode != 0) {
+          appendLog("ERROR: Failed to create backup directory $BACKUP_DIR_PATH: ${mkdirRes.stderr}")
           return@withContext FlashExecutionResult(
             success = false,
             partition = partition,
             slotTarget = slotTarget,
             flashedSlots = emptyList(),
             backupFiles = backupFiles,
-            logs = logs + "ERROR: Failed to create backup directory $BACKUP_DIR_PATH: ${mkdirRes.stderr}",
+            logs = logs,
             errorTitle = "Backup failed",
             errorDetail = "Failed to create backup directory at $BACKUP_DIR_PATH.",
           )
@@ -413,6 +426,7 @@ object RootFlasher {
       }
 
       for (spec in targetSpecs) {
+        appendLog("- Checking ${spec.slotLabel} (${spec.resolvedBlockPath})...")
         onProgress(
           FlashProgress(
             stage = "Checking ${spec.slotLabel}",
@@ -435,13 +449,14 @@ object RootFlasher {
             """.trimIndent(),
           )
         if (verifyRes.exitCode != 0 || verifyRes.stdout.contains("MISSING")) {
+          appendLog("ERROR: Block device ${spec.resolvedBlockPath} not found.")
           return@withContext FlashExecutionResult(
             success = false,
             partition = partition,
             slotTarget = slotTarget,
             flashedSlots = flashedSlots,
             backupFiles = backupFiles,
-            logs = logs + "ERROR: Block device ${spec.resolvedBlockPath} not found.",
+            logs = logs,
             errorTitle = "Partition not found",
             errorDetail =
               "Partition path ${spec.resolvedBlockPath} (${spec.slotLabel}) was not found on this device.",
@@ -456,15 +471,14 @@ object RootFlasher {
             ?.trim()
             ?.toLongOrNull() ?: 0L
         if (blockSize > 0L && source.sizeBytes > blockSize) {
+          appendLog("ERROR: Image size (${source.sizeBytes} B) exceeds ${spec.partitionNodeName} capacity ($blockSize B).")
           return@withContext FlashExecutionResult(
             success = false,
             partition = partition,
             slotTarget = slotTarget,
             flashedSlots = flashedSlots,
             backupFiles = backupFiles,
-            logs =
-              logs +
-                "ERROR: Image size (${source.sizeBytes} B) exceeds ${spec.partitionNodeName} capacity ($blockSize B).",
+            logs = logs,
             errorTitle = "Image too large",
             errorDetail =
               "Image size (${Formatters.formatFileSize(source.sizeBytes)}) exceeds partition ${spec.partitionNodeName} capacity (${Formatters.formatFileSize(blockSize)}).",
@@ -473,7 +487,7 @@ object RootFlasher {
 
         if (createBackup) {
           val backupPath = "$BACKUP_DIR_PATH/${spec.partitionNodeName}_backup_$timestamp.img"
-          logs += "Backing up ${spec.slotLabel} -> $backupPath..."
+          appendLog("- Backing up ${spec.slotLabel} -> $backupPath")
           val backupRes =
             runBackupWithProgress(
               blockPath = spec.resolvedBlockPath,
@@ -483,23 +497,24 @@ object RootFlasher {
               onProgress = onProgress,
             )
           if (backupRes.exitCode != 0) {
+            appendLog("ERROR: Backup failed: ${backupRes.stderr.ifBlank { backupRes.stdout }}")
             return@withContext FlashExecutionResult(
               success = false,
               partition = partition,
               slotTarget = slotTarget,
               flashedSlots = flashedSlots,
               backupFiles = backupFiles,
-              logs = logs + "ERROR: Backup failed: ${backupRes.stderr.ifBlank { backupRes.stdout }}",
+              logs = logs,
               errorTitle = "Backup failed",
               errorDetail =
                 "Failed to back up ${spec.slotLabel}: ${backupRes.stderr.ifBlank { "exit code ${backupRes.exitCode}" }}",
             )
           }
           backupFiles += backupPath
-          logs += "Backup saved: $backupPath"
+          appendLog("  Backup saved: $backupPath")
         }
 
-        logs += "Flashing ${spec.slotLabel} (${spec.resolvedBlockPath})..."
+        appendLog("- Flashing ${spec.slotLabel} (${spec.resolvedBlockPath})...")
         val flashRes =
           when (source) {
             is FlashSource.Bytes ->
@@ -541,22 +556,24 @@ object RootFlasher {
             } else {
               ""
             }
+          appendLog("ERROR: Flash failed on ${spec.slotLabel}: $rawMsg$extraHint")
           return@withContext FlashExecutionResult(
             success = false,
             partition = partition,
             slotTarget = slotTarget,
             flashedSlots = flashedSlots,
             backupFiles = backupFiles,
-            logs = logs + "ERROR: Flash failed on ${spec.slotLabel}: $rawMsg$extraHint",
+            logs = logs,
             errorTitle = "Flash failed",
             errorDetail =
               "Failed to write to ${spec.resolvedBlockPath}: ${rawMsg.ifBlank { "exit code ${flashRes.exitCode}" }}$extraHint",
           )
         }
         flashedSlots += spec.slotLabel
-        logs += "Flashed ${spec.slotLabel} successfully"
+        appendLog("  Flashed ${spec.slotLabel} successfully")
       }
 
+      appendLog("- Done!")
       FlashExecutionResult(
         success = true,
         partition = partition,

@@ -2,11 +2,20 @@ package opp.editor.mt6789.ui
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -14,8 +23,8 @@ import opp.editor.mt6789.model.TargetFileType
 import opp.editor.mt6789.ui.components.ErrorAlertDialog
 import opp.editor.mt6789.ui.components.ExportWarningDialog
 import opp.editor.mt6789.ui.components.FlashConfirmDialog
-import opp.editor.mt6789.ui.components.RebootAfterFlashDialog
 import opp.editor.mt6789.ui.components.ResetConfirmDialog
+import opp.editor.mt6789.ui.screens.FlashLogScreen
 import opp.editor.mt6789.ui.screens.MainScreen
 import opp.editor.mt6789.ui.theme.OppEditorTheme
 import opp.editor.mt6789.viewmodel.OppEditorViewModel
@@ -67,32 +76,53 @@ fun OppEditorApp(
       }
     }
 
-    MainScreen(
-      uiState = uiState,
-      snackbarHostState = snackbarHostState,
-      onSelectTab = viewModel::selectTab,
-      onPickCpuFile = { openCpuLauncher.launch(arrayOf("*/*")) },
-      onDumpMcupmRoot = viewModel::dumpMcupmFromRoot,
-      onPickGpuFile = { openGpuLauncher.launch(arrayOf("*/*")) },
-      onSelectCpuCluster = viewModel::selectCpuCluster,
-      onUpdateCpuEntry = viewModel::updateCpuEntry,
-      onRevertCpuEntry = viewModel::revertCpuEntry,
-      onUpdateGpuEntry = viewModel::updateGpuEntry,
-      onRevertGpuEntry = viewModel::revertGpuEntry,
-      onUndo = viewModel::undo,
-      onReset = viewModel::requestResetToOriginal,
-      onExport = viewModel::requestExport,
-      onProbeFlashDevice = viewModel::probeFlashDevice,
-      onRefreshBackups = viewModel::refreshBackups,
-      onRestoreBackup = viewModel::selectBackupForRestore,
-      onSelectFlashPartition = viewModel::setFlashPartition,
-      onSelectFlashSlotTarget = viewModel::setFlashSlotTarget,
-      onPickFlashImage = { openFlashImageLauncher.launch(arrayOf("*/*")) },
-      onUseEditorCpuImageForFlash = viewModel::useEditorCpuImageForFlash,
-      onRequestFlashWithBackup = { viewModel.requestFlashConfirm(withBackup = true) },
-      onRequestFlashWithoutBackup = { viewModel.requestFlashConfirm(withBackup = false) },
-      onRequestManualReboot = viewModel::requestManualRebootDialog,
-    )
+    Box(modifier = Modifier.fillMaxSize()) {
+      MainScreen(
+        uiState = uiState,
+        snackbarHostState = snackbarHostState,
+        onSelectTab = viewModel::selectTab,
+        onPickCpuFile = { openCpuLauncher.launch(arrayOf("*/*")) },
+        onDumpMcupmRoot = viewModel::dumpMcupmFromRoot,
+        onPickGpuFile = { openGpuLauncher.launch(arrayOf("*/*")) },
+        onSelectCpuCluster = viewModel::selectCpuCluster,
+        onUpdateCpuEntry = viewModel::updateCpuEntry,
+        onRevertCpuEntry = viewModel::revertCpuEntry,
+        onUpdateGpuEntry = viewModel::updateGpuEntry,
+        onRevertGpuEntry = viewModel::revertGpuEntry,
+        onUndo = viewModel::undo,
+        onReset = viewModel::requestResetToOriginal,
+        onExport = viewModel::requestExport,
+        onProbeFlashDevice = viewModel::probeFlashDevice,
+        onRefreshBackups = viewModel::refreshBackups,
+        onRestoreBackup = viewModel::selectBackupForRestore,
+        onSelectFlashPartition = viewModel::setFlashPartition,
+        onSelectFlashSlotTarget = viewModel::setFlashSlotTarget,
+        onPickFlashImage = { openFlashImageLauncher.launch(arrayOf("*/*")) },
+        onUseEditorCpuImageForFlash = viewModel::useEditorCpuImageForFlash,
+        onRequestFlashWithBackup = { viewModel.requestFlashConfirm(withBackup = true) },
+        onRequestFlashWithoutBackup = { viewModel.requestFlashConfirm(withBackup = false) },
+      )
+
+      AnimatedVisibility(
+        visible = uiState.showFlashLogScreen,
+        enter =
+          fadeIn(tween(durationMillis = 180)) +
+            slideInHorizontally(tween(durationMillis = 220)) { it / 6 },
+        exit =
+          fadeOut(tween(durationMillis = 160)) +
+            slideOutHorizontally(tween(durationMillis = 200)) { it / 6 },
+      ) {
+        FlashLogScreen(
+          logs = uiState.liveFlashLogs,
+          isFlashing = uiState.isFlashing,
+          flashProgress = uiState.flashProgress,
+          lastFlashResult = uiState.lastFlashResult,
+          snackbarHostState = snackbarHostState,
+          onBack = viewModel::closeFlashLogScreen,
+          onReboot = viewModel::rebootDeviceNow,
+        )
+      }
+    }
 
     val activeDoc = uiState.document
     if (uiState.showExportWarningDialog && activeDoc != null) {
@@ -126,15 +156,6 @@ fun OppEditorApp(
         backupEnabled = uiState.pendingFlashWithBackup,
         onConfirm = { viewModel.executeFlash(context) },
         onDismiss = viewModel::dismissFlashConfirmDialog,
-      )
-    }
-
-    val flashResult = uiState.lastFlashResult
-    if (uiState.showRebootAfterFlashDialog && flashResult != null && flashResult.success) {
-      RebootAfterFlashDialog(
-        result = flashResult,
-        onRebootNow = viewModel::rebootDeviceNow,
-        onLater = viewModel::dismissRebootAfterFlashDialog,
       )
     }
 

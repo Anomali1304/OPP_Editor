@@ -135,7 +135,6 @@ fun MainScreen(
   onUseEditorCpuImageForFlash: () -> Unit,
   onRequestFlashWithBackup: () -> Unit,
   onRequestFlashWithoutBackup: () -> Unit,
-  onRequestManualReboot: () -> Unit,
 ) {
   val scope = rememberCoroutineScope()
 
@@ -181,7 +180,7 @@ fun MainScreen(
   var backSwipeEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
 
   PredictiveBackHandler(
-    enabled = uiState.selectedTab != MainTab.HOME && !isEditingSheetOpen,
+    enabled = !uiState.showFlashLogScreen && uiState.selectedTab != MainTab.HOME && !isEditingSheetOpen,
   ) { progressFlow ->
     try {
       progressFlow.collectLatest { event ->
@@ -411,8 +410,6 @@ fun MainScreen(
                         useEditorCpuDocument = uiState.flashUseEditorCpuDoc,
                         loadedCpuDoc = uiState.cpuDocument,
                         isFlashing = uiState.isFlashing,
-                        flashProgress = uiState.flashProgress,
-                        lastFlashResult = uiState.lastFlashResult,
                         availableBackups = uiState.availableBackups,
                         isLoadingBackups = uiState.isLoadingBackups,
                         onProbeDevice = onProbeFlashDevice,
@@ -424,7 +421,6 @@ fun MainScreen(
                         onUseEditorCpuImage = onUseEditorCpuImageForFlash,
                         onRequestFlashWithBackup = onRequestFlashWithBackup,
                         onRequestFlashWithoutBackup = onRequestFlashWithoutBackup,
-                        onRequestManualReboot = onRequestManualReboot,
                       )
                     }
                   }

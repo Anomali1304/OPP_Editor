@@ -1,9 +1,5 @@
 package opp.editor.mt6789.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,7 +21,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Backup
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeveloperBoard
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.FlashOn
@@ -33,11 +28,9 @@ import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.VerifiedUser
-import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -46,7 +39,6 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
@@ -63,14 +55,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import opp.editor.mt6789.data.DeviceSlotInfo
-import opp.editor.mt6789.data.FlashExecutionResult
 import opp.editor.mt6789.data.RootFlasher
 import opp.editor.mt6789.model.BackupFileInfo
 import opp.editor.mt6789.model.FlashPartition
-import opp.editor.mt6789.model.FlashProgress
 import opp.editor.mt6789.model.FlashSlotTarget
 import opp.editor.mt6789.model.OppDocument
-import opp.editor.mt6789.ui.theme.AppMonoFont
 import opp.editor.mt6789.util.Formatters
 
 @Composable
@@ -84,8 +73,6 @@ fun FlasherTabContent(
   useEditorCpuDocument: Boolean,
   loadedCpuDoc: OppDocument.CpuMcupmDocument?,
   isFlashing: Boolean,
-  flashProgress: FlashProgress?,
-  lastFlashResult: FlashExecutionResult?,
   availableBackups: List<BackupFileInfo>,
   isLoadingBackups: Boolean,
   onProbeDevice: () -> Unit,
@@ -97,7 +84,6 @@ fun FlasherTabContent(
   onUseEditorCpuImage: () -> Unit,
   onRequestFlashWithBackup: () -> Unit,
   onRequestFlashWithoutBackup: () -> Unit,
-  onRequestManualReboot: () -> Unit,
 ) {
   val hasValidSource =
     (selectedPartition == FlashPartition.MCUPM && useEditorCpuDocument && loadedCpuDoc != null) ||
@@ -378,58 +364,6 @@ fun FlasherTabContent(
 
       item {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-          AnimatedVisibility(
-            visible = isFlashing && flashProgress != null,
-            enter = fadeIn(tween(durationMillis = 150)),
-            exit = fadeOut(tween(durationMillis = 120)),
-          ) {
-            flashProgress?.let { prog ->
-              Surface(
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth().testTag("flasher_progress_card"),
-              ) {
-                Column(
-                  modifier = Modifier.fillMaxWidth().padding(14.dp),
-                  verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                  Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                  ) {
-                    Text(
-                      text = prog.stage,
-                      style = MaterialTheme.typography.labelLarge,
-                      fontWeight = FontWeight.SemiBold,
-                      color = MaterialTheme.colorScheme.onSecondaryContainer,
-                    )
-                    if (prog.fraction != null) {
-                      Text(
-                        text = "${(prog.fraction * 100f).toInt()}%",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                      )
-                    }
-                  }
-                  if (prog.fraction != null) {
-                    LinearProgressIndicator(
-                      progress = { prog.fraction },
-                      modifier = Modifier.fillMaxWidth(),
-                    )
-                  } else {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                  }
-                  Text(
-                    text = prog.detail,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                  )
-                }
-              }
-            }
-          }
-
           Button(
             onClick = onRequestFlashWithBackup,
             enabled = hasValidSource && !isFlashing,
@@ -467,82 +401,27 @@ fun FlasherTabContent(
             Spacer(Modifier.width(8.dp))
             Text("Flash without Backup")
           }
-        }
-      }
 
-      item {
-        AnimatedVisibility(
-          visible = lastFlashResult != null,
-          enter = fadeIn(tween(durationMillis = 150)),
-          exit = fadeOut(tween(durationMillis = 120)),
-        ) {
-          lastFlashResult?.let { result ->
-            Card(
-              colors =
-                CardDefaults.cardColors(
-                  containerColor =
-                    if (result.success) {
-                      MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-                    } else {
-                      MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
-                    },
-                ),
-              shape = MaterialTheme.shapes.medium,
+          if (!deviceInfo.isRootAvailable) {
+            Row(
+              modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+              horizontalArrangement = Arrangement.Center,
+              verticalAlignment = Alignment.CenterVertically,
             ) {
-              Column(
-                modifier = Modifier.fillMaxWidth().padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-              ) {
-                Row(
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                  Icon(
-                    imageVector =
-                      if (result.success) Icons.Rounded.CheckCircle else Icons.Rounded.WarningAmber,
-                    contentDescription = null,
-                    tint =
-                      if (result.success) {
-                        MaterialTheme.colorScheme.primary
-                      } else {
-                        MaterialTheme.colorScheme.error
-                      },
-                  )
-                  Text(
-                    text = if (result.success) "Flash Complete" else "Flash Failed",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                  )
-                }
-
-                result.logs.forEach { line ->
-                  Text(
-                    text = line,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontFamily = AppMonoFont,
-                  )
-                }
-
-                if (result.success) {
-                  Spacer(Modifier.height(4.dp))
-                  OutlinedButton(
-                    onClick = onRequestManualReboot,
-                    modifier =
-                      Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("flasher_manual_reboot_button"),
-                  ) {
-                    Icon(
-                      Icons.Rounded.RestartAlt,
-                      contentDescription = null,
-                      modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text("Reboot Device")
-                  }
-                }
-              }
+              Icon(
+                imageVector = Icons.Rounded.FolderOpen,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(14.dp),
+              )
+              Spacer(Modifier.width(6.dp))
+              Text(
+                text = "Backups: ${RootFlasher.BACKUP_DIR_PATH}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
             }
           }
         }

@@ -59,6 +59,8 @@ data class OppEditorUiState(
   val isLoadingBackups: Boolean = false,
   val pendingFlashWithBackup: Boolean = true,
   val isFlashing: Boolean = false,
+  val showFlashLogScreen: Boolean = false,
+  val liveFlashLogs: List<String> = emptyList(),
   val flashProgress: FlashProgress? = null,
   val showFlashConfirmDialog: Boolean = false,
   val showRebootAfterFlashDialog: Boolean = false,
@@ -782,10 +784,23 @@ class OppEditorViewModel : ViewModel() {
       }
 
     viewModelScope.launch {
+      val headerLogs =
+        listOf(
+          "========================================",
+          "OPP Editor Flasher",
+          "Partition : ${partition.partitionName}",
+          "Source    : ${source.fileName} (${Formatters.formatFileSize(source.sizeBytes)})",
+          "Slot      : ${slotTarget.label}",
+          "Backup    : ${if (createBackup) RootFlasher.BACKUP_DIR_PATH else "Disabled"}",
+          "========================================",
+          "",
+        )
       _uiState.update {
         it.copy(
           showFlashConfirmDialog = false,
+          showFlashLogScreen = true,
           isFlashing = true,
+          liveFlashLogs = headerLogs,
           flashProgress = FlashProgress(stage = "Initializing...", detail = source.fileName),
           lastFlashResult = null,
         )
@@ -802,6 +817,11 @@ class OppEditorViewModel : ViewModel() {
           onProgress = { progress ->
             _uiState.update { current -> current.copy(flashProgress = progress) }
           },
+          onLog = { line ->
+            _uiState.update { current ->
+              current.copy(liveFlashLogs = current.liveFlashLogs + line)
+            }
+          },
         )
       _uiState.update { current ->
         current.copy(
@@ -809,22 +829,20 @@ class OppEditorViewModel : ViewModel() {
           flashProgress = null,
           deviceSlotInfo = probedInfo,
           lastFlashResult = result,
-          showRebootAfterFlashDialog = result.success,
+          showRebootAfterFlashDialog = false,
           statusMessage = null,
-          errorDialog =
-            if (!result.success) {
-              ErrorBannerState(
-                title = result.errorTitle ?: "Flash failed",
-                detail = result.errorDetail ?: "Failed to write to partition.",
-              )
-            } else {
-              null
-            },
+          errorDialog = null,
         )
       }
       if (createBackup && result.success) {
         refreshBackups()
       }
+    }
+  }
+
+  fun closeFlashLogScreen() {
+    if (!_uiState.value.isFlashing) {
+      _uiState.update { it.copy(showFlashLogScreen = false) }
     }
   }
 
