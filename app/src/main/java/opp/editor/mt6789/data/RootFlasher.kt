@@ -84,25 +84,25 @@ enum class RebootTarget(
   val buttonLabel: String,
   val dialogTitle: String,
   val dialogBody: String,
-  val shellCommand: String,
+  val rebootReason: String?,
 ) {
   SYSTEM(
-    buttonLabel = "Reboot",
-    dialogTitle = "Reboot device?",
+    buttonLabel = "Reboot System",
+    dialogTitle = "Reboot System?",
     dialogBody = "Your device will restart normally into Android.",
-    shellCommand = "sync && (svc power reboot || reboot)",
+    rebootReason = null,
   ),
   RECOVERY(
     buttonLabel = "Recovery",
     dialogTitle = "Reboot to Recovery?",
     dialogBody = "Your device will restart directly into Recovery mode.",
-    shellCommand = "sync && (svc power reboot recovery || reboot recovery)",
+    rebootReason = "recovery",
   ),
   BOOTLOADER(
     buttonLabel = "Bootloader",
     dialogTitle = "Reboot to Bootloader?",
     dialogBody = "Your device will restart directly into Fastboot / Bootloader mode.",
-    shellCommand = "sync && (svc power reboot bootloader || reboot bootloader)",
+    rebootReason = "bootloader",
   ),
 }
 
@@ -795,9 +795,94 @@ object RootFlasher {
     return runShell("su", "-c", flashCmd)
   }
 
+  private val androidRuntimeEnvKeys =
+    listOf(
+      "ANDROID_ROOT",
+      "ANDROID_ASSETS",
+      "ANDROID_DATA",
+      "ANDROID_STORAGE",
+      "ANDROID_RUNTIME_ROOT",
+      "ANDROID_ART_ROOT",
+      "ANDROID_I18N_ROOT",
+      "ANDROID_TZDATA_ROOT",
+      "EXTERNAL_STORAGE",
+      "BOOTCLASSPATH",
+      "DEX2OATBOOTCLASSPATH",
+      "SYSTEMSERVERCLASSPATH",
+    )
+
+  internal fun buildGracefulRebootScript(
+    target: RebootTarget,
+    env: Map<String, String> = System.getenv(),
+  ): String {
+    val envExports =
+      androidRuntimeEnvKeys.mapNotNull { key ->
+        val rawVal = env[key]?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+        val escaped = rawVal.replace("'", "'\"'\"'")
+        "export $key='$escaped'"
+      }.joinToString("\n")
+
+    val svcArgs =
+      if (target.rebootReason != null) "power reboot ${target.rebootReason}" else "power reboot"
+    val rawRebootCmd =
+      if (target.rebootReason != null) "/system/bin/reboot ${target.rebootReason}" else "/system/bin/reboot"
+
+    val systemIntentFallback =
+      if (target == RebootTarget.SYSTEM) {
+        """
+        AM_OUT=$(/system/bin/am start -a android.intent.action.REBOOT --ez android.intent.extra.KEY_CONFIRM false 2>&1)
+        AM_RC=${'$'}?
+        if [ "${'$'}AM_RC" -eq 0 ] && ! echo "${'$'}AM_OUT" | grep -qiE 'error|exception|unable|denied|permission|security'; then
+          exit 0
+        fi
+        """.trimIndent()
+      } else {
+        ""
+      }
+
+    return buildString {
+      appendLine("unset LD_PRELOAD LD_LIBRARY_PATH CLASSPATH")
+      appendLine("export PATH=/system/bin:/system/xbin:/vendor/bin:/product/bin:/apex/com.android.art/bin:/apex/com.android.runtime/bin:\"\$PATH\"")
+      if (envExports.isNotBlank()) {
+        appendLine(envExports)
+      }
+      appendLine(
+        """
+        if [ -z "${'$'}BOOTCLASSPATH" ] || [ -z "${'$'}ANDROID_ART_ROOT" ]; then
+          if [ -r /init.environ.rc ]; then
+            while IFS= read -r line; do
+              case "${'$'}line" in
+                *"export "*)
+                  kv="${'$'}{line#*export }"
+                  k="${'$'}{kv%% *}"
+                  v="${'$'}{kv#* }"
+                  case "${'$'}k" in
+                    BOOTCLASSPATH|SYSTEMSERVERCLASSPATH|DEX2OATBOOTCLASSPATH|ANDROID_*|EXTERNAL_STORAGE)
+                      [ -n "${'$'}k" ] && [ -n "${'$'}v" ] && export "${'$'}k=${'$'}v"
+                      ;;
+                  esac
+                  ;;
+              esac
+            done < /init.environ.rc
+          fi
+        fi
+        sync
+        if /system/bin/svc $svcArgs; then
+          exit 0
+        fi
+        """.trimIndent(),
+      )
+      if (systemIntentFallback.isNotEmpty()) {
+        appendLine(systemIntentFallback)
+      }
+      append(rawRebootCmd)
+    }
+  }
+
   suspend fun rebootDevice(target: RebootTarget = RebootTarget.SYSTEM): Result<Unit> =
     withContext(Dispatchers.IO) {
-      val res = runShell("su", "-c", target.shellCommand)
+      val script = buildGracefulRebootScript(target)
+      val res = runShell("su", "-c", script)
       if (res.exitCode == 0) {
         Result.success(Unit)
       } else {

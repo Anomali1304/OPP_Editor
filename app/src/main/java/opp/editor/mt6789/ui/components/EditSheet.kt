@@ -593,7 +593,7 @@ fun GpuEditSheet(
       )
 
       SheetToggleSurface(
-        title = "Auto vsram",
+        title = "Auto VSRAM",
         subtitle = "Set VSRAM = max(volt, 750 mV) when volt changes",
         checked = autoVsram,
         onCheckedChange = { checked ->

@@ -6,6 +6,7 @@ import opp.editor.mt6789.binary.Elf64GpuParser
 import opp.editor.mt6789.binary.McupmCodec
 import opp.editor.mt6789.binary.McupmParser
 import opp.editor.mt6789.data.DeviceSlotInfo
+import opp.editor.mt6789.data.RebootTarget
 import opp.editor.mt6789.data.RootFlasher
 import opp.editor.mt6789.model.BackupFileInfo
 import opp.editor.mt6789.model.CpuCluster
@@ -339,6 +340,53 @@ class OppEditorViewModelTest {
     assertEquals(80_000L, docAfterVsram.entries[0].vsram)
     assertEquals(docAfterFreq.entries[1].volt + voltDelta, docAfterVsram.entries[1].volt)
     assertEquals(maxOf(docAfterFreq.entries[1].vsram + voltDelta, maxOf(docAfterVsram.entries[1].volt, 75_000L)), docAfterVsram.entries[1].vsram)
+  }
+
+  @Test
+  fun `power reboot cancel returns to options popup and all targets use graceful framework reboot`() {
+    assertEquals("Reboot System", RebootTarget.SYSTEM.buttonLabel)
+    assertEquals("Reboot System?", RebootTarget.SYSTEM.dialogTitle)
+
+    val vm = OppEditorViewModel()
+    assertFalse(vm.uiState.value.showRebootVariantsDialog)
+    assertNull(vm.uiState.value.pendingPowerRebootTarget)
+
+    vm.openPowerOptions()
+    assertTrue(vm.uiState.value.showRebootVariantsDialog)
+
+    vm.requestPowerReboot(RebootTarget.SYSTEM)
+    assertFalse(vm.uiState.value.showRebootVariantsDialog)
+    assertEquals(RebootTarget.SYSTEM, vm.uiState.value.pendingPowerRebootTarget)
+
+    // Cancel or tap outside confirmation dialog must return to RebootVariantsDialog
+    vm.dismissPowerRebootDialog()
+    assertNull(vm.uiState.value.pendingPowerRebootTarget)
+    assertTrue(vm.uiState.value.showRebootVariantsDialog)
+
+    vm.requestPowerReboot(RebootTarget.RECOVERY)
+    vm.dismissPowerRebootDialog()
+    assertNull(vm.uiState.value.pendingPowerRebootTarget)
+    assertTrue(vm.uiState.value.showRebootVariantsDialog)
+
+    vm.dismissPowerOptions()
+    assertFalse(vm.uiState.value.showRebootVariantsDialog)
+
+    val testEnv =
+      mapOf(
+        "BOOTCLASSPATH" to "/apex/com.android.art/javalib/core-oj.jar",
+        "ANDROID_ART_ROOT" to "/apex/com.android.art",
+      )
+    val sysScript = RootFlasher.buildGracefulRebootScript(RebootTarget.SYSTEM, testEnv)
+    assertTrue(sysScript.contains("unset LD_PRELOAD LD_LIBRARY_PATH CLASSPATH"))
+    assertTrue(sysScript.contains("export BOOTCLASSPATH='/apex/com.android.art/javalib/core-oj.jar'"))
+    assertTrue(sysScript.contains("/system/bin/svc power reboot"))
+    assertTrue(sysScript.contains("android.intent.action.REBOOT"))
+
+    val recScript = RootFlasher.buildGracefulRebootScript(RebootTarget.RECOVERY, testEnv)
+    assertTrue(recScript.contains("/system/bin/svc power reboot recovery"))
+
+    val blScript = RootFlasher.buildGracefulRebootScript(RebootTarget.BOOTLOADER, testEnv)
+    assertTrue(blScript.contains("/system/bin/svc power reboot bootloader"))
   }
 
   private fun buildStockMcupm(): ByteArray {

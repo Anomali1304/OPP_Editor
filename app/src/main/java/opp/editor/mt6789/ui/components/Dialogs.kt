@@ -46,7 +46,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -101,7 +100,7 @@ fun ExportWarningDialog(
         imageVector = Icons.Rounded.Save,
         contentDescription = "Export",
         tint = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.size(30.dp),
+        modifier = Modifier.size(28.dp),
       )
     },
     title = { Text(stringResource(R.string.dialog_export_title)) },
@@ -230,7 +229,7 @@ fun FlashConfirmDialog(
         imageVector = Icons.Rounded.FlashOn,
         contentDescription = "Flash Confirmation",
         tint = MaterialTheme.colorScheme.error,
-        modifier = Modifier.size(30.dp),
+        modifier = Modifier.size(28.dp),
       )
     },
     title = { Text("Confirm Flash ${partition.displayName}") },
@@ -326,7 +325,7 @@ fun RebootAfterFlashDialog(
         imageVector = Icons.Rounded.CheckCircle,
         contentDescription = "Flash Complete",
         tint = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.size(32.dp),
+        modifier = Modifier.size(28.dp),
       )
     },
     title = { Text("Flash Complete") },
@@ -371,21 +370,21 @@ fun RebootAfterFlashDialog(
       }
     },
     confirmButton = {
-      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(
-          onClick = onLater,
-          modifier = Modifier.testTag("flash_reboot_later_button"),
-        ) {
-          Text("Later")
-        }
-        Button(
-          onClick = onRebootNow,
-          modifier = Modifier.testTag("flash_reboot_now_button"),
-        ) {
-          Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-          Spacer(Modifier.width(8.dp))
-          Text("Reboot Now")
-        }
+      Button(
+        onClick = onRebootNow,
+        modifier = Modifier.testTag("flash_reboot_now_button"),
+      ) {
+        Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        Text("Reboot Now")
+      }
+    },
+    dismissButton = {
+      TextButton(
+        onClick = onLater,
+        modifier = Modifier.testTag("flash_reboot_later_button"),
+      ) {
+        Text("Later")
       }
     },
   )
@@ -404,6 +403,7 @@ fun ResetConfirmDialog(
         imageVector = Icons.Rounded.Restore,
         contentDescription = "Reset",
         tint = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.size(28.dp),
       )
     },
     title = { Text("Reset to original?") },
@@ -528,7 +528,7 @@ fun QuickValueEditDialog(
                   textState = TextFieldValue(nextText, TextRange(nextText.length))
                 },
                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                modifier = Modifier.weight(1f).height(36.dp),
+                modifier = Modifier.weight(1f).heightIn(min = 40.dp),
               ) {
                 Text(label, style = MaterialTheme.typography.labelSmall)
               }
@@ -594,7 +594,7 @@ fun ErrorAlertDialog(
         imageVector = Icons.Rounded.ErrorOutline,
         contentDescription = "Error",
         tint = MaterialTheme.colorScheme.error,
-        modifier = Modifier.size(30.dp),
+        modifier = Modifier.size(28.dp),
       )
     },
     title = { Text(error.title) },
@@ -627,7 +627,7 @@ fun ExitConfirmDialog(
         imageVector = Icons.Rounded.WarningAmber,
         contentDescription = "Exit confirmation",
         tint = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.size(30.dp),
+        modifier = Modifier.size(28.dp),
       )
     },
     title = { Text("Exit OPP Editor?") },
@@ -669,7 +669,7 @@ fun PowerRebootConfirmDialog(
         imageVector = Icons.Rounded.RestartAlt,
         contentDescription = target.dialogTitle,
         tint = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.size(30.dp),
+        modifier = Modifier.size(28.dp),
       )
     },
     title = { Text(target.dialogTitle) },

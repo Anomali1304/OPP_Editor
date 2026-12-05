@@ -16,7 +16,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -26,7 +25,9 @@ import opp.editor.mt6789.ui.components.ExportWarningDialog
 import opp.editor.mt6789.ui.components.FlashConfirmDialog
 import opp.editor.mt6789.ui.components.PowerRebootConfirmDialog
 import opp.editor.mt6789.ui.components.RebootAfterFlashDialog
+import opp.editor.mt6789.ui.components.RebootVariantsDialog
 import opp.editor.mt6789.ui.components.ResetConfirmDialog
+import opp.editor.mt6789.ui.components.SplashIconMetrics
 import opp.editor.mt6789.ui.screens.FlashLogScreen
 import opp.editor.mt6789.ui.screens.MainScreen
 import opp.editor.mt6789.ui.theme.OppEditorTheme
@@ -34,8 +35,9 @@ import opp.editor.mt6789.viewmodel.OppEditorViewModel
 
 @Composable
 fun OppEditorApp(
-  showHomeLogo: Boolean = true,
-  onHomeLogoPositioned: (Rect) -> Unit = {},
+  splashIconMetrics: SplashIconMetrics = SplashIconMetrics(),
+  splashExited: Boolean = true,
+  onSplashFrameReady: () -> Unit = {},
   viewModel: OppEditorViewModel = viewModel(),
 ) {
   OppEditorTheme {
@@ -84,8 +86,9 @@ fun OppEditorApp(
     Box(modifier = Modifier.fillMaxSize()) {
       MainScreen(
         uiState = uiState,
-        showHomeLogo = showHomeLogo,
-        onHomeLogoPositioned = onHomeLogoPositioned,
+        splashIconMetrics = splashIconMetrics,
+        splashExited = splashExited,
+        onSplashFrameReady = onSplashFrameReady,
         snackbarHostState = snackbarHostState,
         onSelectTab = viewModel::selectTab,
         onPickCpuFile = { openCpuLauncher.launch(arrayOf("*/*")) },
@@ -102,15 +105,13 @@ fun OppEditorApp(
         onReset = viewModel::requestResetToOriginal,
         onExport = viewModel::requestExport,
         onProbeFlashDevice = viewModel::probeFlashDevice,
-        onRefreshBackups = viewModel::refreshBackups,
-        onRestoreBackup = viewModel::selectBackupForRestore,
         onSelectFlashPartition = viewModel::setFlashPartition,
         onSelectFlashSlotTarget = viewModel::setFlashSlotTarget,
         onPickFlashImage = { openFlashImageLauncher.launch(arrayOf("*/*")) },
         onUseEditorCpuImageForFlash = viewModel::useEditorCpuImageForFlash,
         onRequestFlashWithBackup = { viewModel.requestFlashConfirm(withBackup = true) },
         onRequestFlashWithoutBackup = { viewModel.requestFlashConfirm(withBackup = false) },
-        onRequestRebootTarget = viewModel::requestPowerReboot,
+        onOpenPowerOptions = viewModel::openPowerOptions,
       )
 
       AnimatedVisibility(
@@ -175,6 +176,13 @@ fun OppEditorApp(
         result = lastFlashResult,
         onRebootNow = viewModel::rebootDeviceNow,
         onLater = viewModel::dismissRebootAfterFlashDialog,
+      )
+    }
+
+    if (uiState.showRebootVariantsDialog) {
+      RebootVariantsDialog(
+        onSelectTarget = viewModel::requestPowerReboot,
+        onDismiss = viewModel::dismissPowerOptions,
       )
     }
 

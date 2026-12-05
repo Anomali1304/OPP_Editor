@@ -6,8 +6,10 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
@@ -16,6 +18,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -92,12 +95,12 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -112,8 +115,6 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import opp.editor.mt6789.R
-import opp.editor.mt6789.data.RebootTarget
-import opp.editor.mt6789.model.BackupFileInfo
 import opp.editor.mt6789.model.CpuCluster
 import opp.editor.mt6789.model.FlashPartition
 import opp.editor.mt6789.model.FlashSlotTarget
@@ -123,15 +124,16 @@ import opp.editor.mt6789.ui.components.ExitConfirmDialog
 import opp.editor.mt6789.ui.components.FlasherTabContent
 import opp.editor.mt6789.ui.components.GpuOppTabContent
 import opp.editor.mt6789.ui.components.HomeTabContent
-import opp.editor.mt6789.ui.components.RebootVariantsDialog
+import opp.editor.mt6789.ui.components.SplashIconMetrics
 import opp.editor.mt6789.viewmodel.OppEditorUiState
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MainScreen(
   uiState: OppEditorUiState,
-  showHomeLogo: Boolean = true,
-  onHomeLogoPositioned: (Rect) -> Unit = {},
+  splashIconMetrics: SplashIconMetrics = SplashIconMetrics(),
+  splashExited: Boolean = true,
+  onSplashFrameReady: () -> Unit = {},
   snackbarHostState: SnackbarHostState,
   onSelectTab: (MainTab) -> Unit,
   onPickCpuFile: () -> Unit,
@@ -146,23 +148,27 @@ fun MainScreen(
   onReset: () -> Unit,
   onExport: () -> Unit,
   onProbeFlashDevice: () -> Unit,
-  onRefreshBackups: () -> Unit,
-  onRestoreBackup: (BackupFileInfo) -> Unit,
   onSelectFlashPartition: (FlashPartition) -> Unit,
   onSelectFlashSlotTarget: (FlashSlotTarget) -> Unit,
   onPickFlashImage: () -> Unit,
   onUseEditorCpuImageForFlash: () -> Unit,
   onRequestFlashWithBackup: () -> Unit,
   onRequestFlashWithoutBackup: () -> Unit,
-  onRequestRebootTarget: (RebootTarget) -> Unit,
+  onOpenPowerOptions: () -> Unit,
 ) {
   val context = LocalContext.current
+  val density = LocalDensity.current
   val scope = rememberCoroutineScope()
 
-  var editingCpuEntryIndex by remember { mutableStateOf<Int?>(null) }
-  var editingGpuEntryIndex by remember { mutableStateOf<Int?>(null) }
   var showExitConfirmDialog by remember { mutableStateOf(false) }
-  var showRebootVariantsPopup by remember { mutableStateOf(false) }
+
+  val bottomChromeProgress by
+    animateFloatAsState(
+      targetValue = if (splashExited) 1f else 0f,
+      animationSpec = tween(durationMillis = 360, delayMillis = 60, easing = FastOutSlowInEasing),
+      label = "bottom_chrome_entrance",
+    )
+  val bottomChromeSlidePx = with(density) { 18.dp.toPx() }
 
   val mainPagerState = rememberPagerState(
     initialPage = uiState.selectedTab.ordinal,
@@ -185,8 +191,6 @@ fun MainScreen(
       .collect { page ->
         val settledTab = MainTab.entries.getOrNull(page) ?: return@collect
         if (settledTab != uiState.selectedTab) {
-          editingCpuEntryIndex = null
-          editingGpuEntryIndex = null
           onSelectTab(settledTab)
         }
       }
@@ -236,8 +240,6 @@ fun MainScreen(
   }
 
   val navigateToTab: (MainTab) -> Unit = { tab ->
-    editingCpuEntryIndex = null
-    editingGpuEntryIndex = null
     onSelectTab(tab)
     scope.launch {
       mainPagerState.animateScrollToPage(
@@ -281,7 +283,7 @@ fun MainScreen(
           ) {
             FloatingRebootCircleButton(
               enabled = !uiState.isFlashing,
-              onClick = { showRebootVariantsPopup = true },
+              onClick = onOpenPowerOptions,
             )
           }
         }
@@ -354,9 +356,9 @@ fun MainScreen(
               when (MainTab.entries[page]) {
                 MainTab.HOME -> {
                   HomeTabContent(
-                    showLogo = showHomeLogo,
-                    onLogoPositioned = onHomeLogoPositioned,
-                    bottomPadding = if (useNavigationRail) 0.dp else 80.dp,
+                    splashIconMetrics = splashIconMetrics,
+                    splashExited = splashExited,
+                    onSplashFrameReady = onSplashFrameReady,
                   )
                 }
 
@@ -389,8 +391,6 @@ fun MainScreen(
                         CpuOppTabContent(
                           document = cpuDoc,
                           selectedCpuCluster = uiState.selectedCpuCluster,
-                          editingEntryIndex = editingCpuEntryIndex,
-                          onEditingEntryChange = { editingCpuEntryIndex = it },
                           onSelectCpuCluster = onSelectCpuCluster,
                           onUpdateCpuEntry = onUpdateCpuEntry,
                           onRevertCpuEntry = onRevertCpuEntry,
@@ -424,8 +424,6 @@ fun MainScreen(
                       } else {
                         GpuOppTabContent(
                           document = gpuDoc,
-                          editingEntryIndex = editingGpuEntryIndex,
-                          onEditingEntryChange = { editingGpuEntryIndex = it },
                           onUpdateGpuEntry = onUpdateGpuEntry,
                           onRevertGpuEntry = onRevertGpuEntry,
                         )
@@ -467,18 +465,13 @@ fun MainScreen(
                         useEditorCpuDocument = uiState.flashUseEditorCpuDoc,
                         loadedCpuDoc = uiState.cpuDocument,
                         isFlashing = uiState.isFlashing,
-                        availableBackups = uiState.availableBackups,
-                        isLoadingBackups = uiState.isLoadingBackups,
                         onProbeDevice = onProbeFlashDevice,
-                        onRefreshBackups = onRefreshBackups,
-                        onRestoreBackup = onRestoreBackup,
                         onSelectPartition = onSelectFlashPartition,
                         onSelectSlotTarget = onSelectFlashSlotTarget,
                         onPickImageFile = onPickFlashImage,
                         onUseEditorCpuImage = onUseEditorCpuImageForFlash,
                         onRequestFlashWithBackup = onRequestFlashWithBackup,
                         onRequestFlashWithoutBackup = onRequestFlashWithoutBackup,
-                        onRequestRebootTarget = onRequestRebootTarget,
                       )
                     }
                   }
@@ -504,7 +497,11 @@ fun MainScreen(
             Modifier
               .align(Alignment.BottomCenter)
               .navigationBarsPadding()
-              .padding(horizontal = 12.dp, vertical = 12.dp),
+              .padding(horizontal = 12.dp, vertical = 12.dp)
+              .graphicsLayer {
+                alpha = bottomChromeProgress
+                translationY = (1f - bottomChromeProgress) * bottomChromeSlidePx
+              },
         ) {
           AnimatedVisibility(
             visible = showEditorToolbar,
@@ -594,22 +591,12 @@ fun MainScreen(
                   Spacer(Modifier.width(8.dp))
                   FloatingRebootCircleButton(
                     enabled = !uiState.isFlashing,
-                    onClick = { showRebootVariantsPopup = true },
+                    onClick = onOpenPowerOptions,
                   )
                 }
               }
             }
           }
-        }
-
-        if (showRebootVariantsPopup) {
-          RebootVariantsDialog(
-            onSelectTarget = { target ->
-              showRebootVariantsPopup = false
-              onRequestRebootTarget(target)
-            },
-            onDismiss = { showRebootVariantsPopup = false },
-          )
         }
       }
     }
@@ -775,7 +762,7 @@ private fun FloatingEditorActionPill(
   Surface(
     color = MaterialTheme.colorScheme.surfaceContainerHigh,
     shape = CircleShape,
-    tonalElevation = 4.dp,
+    tonalElevation = 3.dp,
     shadowElevation = 6.dp,
     modifier = modifier,
   ) {
@@ -904,7 +891,8 @@ private fun EmptyTabState(
   ) {
     Surface(
       color = MaterialTheme.colorScheme.surfaceContainerLow,
-      shape = MaterialTheme.shapes.large,
+      shape = MaterialTheme.shapes.medium,
+      border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)),
       modifier = Modifier.widthIn(max = 360.dp).fillMaxWidth(),
     ) {
       Column(

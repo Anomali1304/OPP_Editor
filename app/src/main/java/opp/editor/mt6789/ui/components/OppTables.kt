@@ -11,11 +11,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -30,6 +32,7 @@ import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PrimaryTabRow
@@ -81,8 +84,6 @@ private data class GpuQuickEditTarget(
 fun CpuOppTabContent(
   document: OppDocument.CpuMcupmDocument,
   selectedCpuCluster: CpuCluster,
-  editingEntryIndex: Int?,
-  onEditingEntryChange: (Int?) -> Unit,
   onSelectCpuCluster: (CpuCluster) -> Unit,
   onUpdateCpuEntry: (CpuCluster, Int, Int, Int, Int, Boolean) -> String?,
   onRevertCpuEntry: (CpuCluster, Int) -> Unit,
@@ -93,7 +94,8 @@ fun CpuOppTabContent(
     document.tables.indexOfFirst { it.cluster == selectedCpuCluster }.coerceAtLeast(0)
   var syncMode by remember(selectedCpuCluster) { mutableStateOf(false) }
   var quickEditTarget by remember { mutableStateOf<CpuQuickEditTarget?>(null) }
-  val listState = rememberLazyListState()
+  val listStates = remember { CpuCluster.entries.associateWith { LazyListState() } }
+  val activeListState = listStates.getValue(activeTable.cluster)
 
   Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
     Column(modifier = Modifier.widthIn(max = 720.dp).fillMaxSize()) {
@@ -121,30 +123,33 @@ fun CpuOppTabContent(
       val visibleRows = activeTable.visibleEntries
       val maxFreq = OppValidator.getMaxFreqMhz(activeTable.cluster)
 
-      LazyColumn(
-        state = listState,
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 156.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = Modifier.fillMaxSize(),
+      Column(
+        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        item(key = "cpu_sync_${activeTable.cluster.name}") {
-          SingleSyncModeCard(
-            title = "Sync OPPs",
-            subtitle = if (syncMode) "Shift other OPPs proportionally" else "Edit a single OPP only",
-            checked = syncMode,
-            onToggle = { syncMode = it },
-            icon = Icons.Rounded.Sync,
-            testTag = "cpu_inline_sync_switch_${activeTable.cluster.name.lowercase()}",
-          )
-        }
+        SingleSyncModeCard(
+          title = "Sync OPPs",
+          subtitle = if (syncMode) "Shift other OPPs proportionally" else "Edit a single OPP only",
+          checked = syncMode,
+          onToggle = { syncMode = it },
+          icon = Icons.Rounded.Sync,
+          testTag = "cpu_inline_sync_switch_${activeTable.cluster.name.lowercase()}",
+        )
 
-        item(key = "cpu_summary_${activeTable.cluster.name}") {
-          OppListSummaryBar(
-            oppCount = visibleRows.size,
-            modifiedCount = activeTable.visibleModifiedCount,
-          )
-        }
+        OppListSummaryBar(
+          oppCount = visibleRows.size,
+          modifiedCount = activeTable.visibleModifiedCount,
+        )
+      }
 
+      HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+
+      LazyColumn(
+        state = activeListState,
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 156.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.weight(1f).fillMaxWidth(),
+      ) {
         items(
           items = visibleRows,
           key = { "${activeTable.cluster.name}_${it.index}" },
@@ -273,8 +278,6 @@ fun CpuOppTabContent(
 @Composable
 fun GpuOppTabContent(
   document: OppDocument.GpuFreqDocument,
-  editingEntryIndex: Int?,
-  onEditingEntryChange: (Int?) -> Unit,
   onUpdateGpuEntry: (Int, Long, Long, Long, Long, Long, Boolean, Boolean) -> String?,
   onRevertGpuEntry: (Int) -> Unit,
 ) {
@@ -284,13 +287,11 @@ fun GpuOppTabContent(
   var quickEditTarget by remember { mutableStateOf<GpuQuickEditTarget?>(null) }
 
   Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-    LazyColumn(
-      state = listState,
-      contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 156.dp),
-      verticalArrangement = Arrangement.spacedBy(10.dp),
-      modifier = Modifier.widthIn(max = 720.dp).fillMaxSize(),
-    ) {
-      item(key = "gpu_dual_sync") {
+    Column(modifier = Modifier.widthIn(max = 720.dp).fillMaxSize()) {
+      Column(
+        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -312,19 +313,25 @@ fun GpuOppTabContent(
             modifier = Modifier.weight(1f),
           )
         }
-      }
 
-      item(key = "gpu_summary") {
         OppListSummaryBar(
           oppCount = document.entries.size,
           modifiedCount = document.modifiedCount,
         )
       }
 
-      itemsIndexed(
-        items = document.entries,
-        key = { _, item -> "gpu_${item.index}" },
-      ) { idx, entry ->
+      HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+
+      LazyColumn(
+        state = listState,
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 156.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.weight(1f).fillMaxWidth(),
+      ) {
+        itemsIndexed(
+          items = document.entries,
+          key = { _, item -> "gpu_${item.index}" },
+        ) { idx, entry ->
         val nextRowVolt = document.entries.getOrNull(idx + 1)?.volt
         val warnings =
           remember(entry, nextRowVolt) {
@@ -428,6 +435,7 @@ fun GpuOppTabContent(
           },
         )
       }
+    }
     }
   }
 
@@ -552,11 +560,11 @@ private fun SingleSyncModeCard(
       } else {
         MaterialTheme.colorScheme.surfaceContainerHigh
       },
-    shape = RoundedCornerShape(20.dp),
+    shape = MaterialTheme.shapes.medium,
     modifier = Modifier.fillMaxWidth(),
   ) {
     Row(
-      modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+      modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -620,8 +628,8 @@ private fun CompactSyncToggleCard(
       } else {
         MaterialTheme.colorScheme.surfaceContainerHigh
       },
-    shape = RoundedCornerShape(20.dp),
-    modifier = modifier,
+    shape = MaterialTheme.shapes.medium,
+    modifier = modifier.heightIn(min = 56.dp),
   ) {
     Row(
       modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -637,7 +645,7 @@ private fun CompactSyncToggleCard(
           } else {
             MaterialTheme.colorScheme.onSurfaceVariant
           },
-        modifier = Modifier.size(18.dp),
+        modifier = Modifier.size(20.dp),
       )
       Text(
         text = title,
@@ -688,12 +696,12 @@ private fun CpuOppCard(
     if (isModified) {
       BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
     } else {
-      BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+      BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f))
     }
 
   Surface(
     color = containerColor,
-    shape = RoundedCornerShape(22.dp),
+    shape = MaterialTheme.shapes.medium,
     border = border,
     modifier = Modifier.fillMaxWidth().testTag(testTag),
   ) {
@@ -702,7 +710,7 @@ private fun CpuOppCard(
       verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
       Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 28.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
       ) {
@@ -717,7 +725,10 @@ private fun CpuOppCard(
         ) {
           Text(
             text = "OPP #${index.toString().padStart(2, '0')}",
-            style = MaterialTheme.typography.labelSmall,
+            style = MaterialTheme.typography.labelSmall.copy(
+              fontFamily = AppMonoFont,
+              fontFeatureSettings = "tnum",
+            ),
             fontWeight = FontWeight.Bold,
             color =
               if (isModified) {
@@ -824,12 +835,12 @@ private fun GpuOppCard(
     if (isModified) {
       BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
     } else {
-      BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+      BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f))
     }
 
   Surface(
     color = containerColor,
-    shape = RoundedCornerShape(22.dp),
+    shape = MaterialTheme.shapes.medium,
     border = border,
     modifier = Modifier.fillMaxWidth().testTag(testTag),
   ) {
@@ -838,7 +849,7 @@ private fun GpuOppCard(
       verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
       Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 28.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
       ) {
@@ -857,7 +868,10 @@ private fun GpuOppCard(
           ) {
             Text(
               text = "OPP #${index.toString().padStart(2, '0')}",
-              style = MaterialTheme.typography.labelSmall,
+              style = MaterialTheme.typography.labelSmall.copy(
+                fontFamily = AppMonoFont,
+                fontFeatureSettings = "tnum",
+              ),
               fontWeight = FontWeight.Bold,
               color =
                 if (isModified) {
@@ -994,8 +1008,8 @@ private fun TwoColumnMetricStepper(
 ) {
   Surface(
     color = MaterialTheme.colorScheme.surfaceContainer,
-    shape = RoundedCornerShape(16.dp),
-    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+    shape = RoundedCornerShape(14.dp),
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)),
     modifier = modifier,
   ) {
     Column(
@@ -1063,7 +1077,10 @@ private fun TwoColumnMetricStepper(
               )
               Text(
                 text = origText,
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelSmall.copy(
+                  fontFamily = AppMonoFont,
+                  fontFeatureSettings = "tnum",
+                ),
                 color = MaterialTheme.colorScheme.primary,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
@@ -1123,7 +1140,7 @@ private fun ThreeColumnMetricStepper(
   Surface(
     color = MaterialTheme.colorScheme.surfaceContainer,
     shape = RoundedCornerShape(14.dp),
-    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)),
     modifier = modifier,
   ) {
     Column(
@@ -1155,7 +1172,10 @@ private fun ThreeColumnMetricStepper(
           ) {
             Text(
               text = badgeText,
-              style = MaterialTheme.typography.labelSmall,
+              style = MaterialTheme.typography.labelSmall.copy(
+                fontFamily = AppMonoFont,
+                fontFeatureSettings = "tnum",
+              ),
               color =
                 if (badgeIsError) {
                   MaterialTheme.colorScheme.onErrorContainer
@@ -1170,8 +1190,8 @@ private fun ThreeColumnMetricStepper(
 
       Surface(
         onClick = onTapValue,
-        shape = RoundedCornerShape(8.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.6f),
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.65f),
         modifier = Modifier.fillMaxWidth(),
       ) {
         Column(
@@ -1198,17 +1218,20 @@ private fun ThreeColumnMetricStepper(
           if (origText != null) {
             Row(
               verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(2.dp),
+              horizontalArrangement = Arrangement.spacedBy(3.dp),
             ) {
               Icon(
                 imageVector = Icons.Rounded.SettingsBackupRestore,
                 contentDescription = "Default value",
                 tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(10.dp),
+                modifier = Modifier.size(11.dp),
               )
               Text(
                 text = origText,
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelSmall.copy(
+                  fontFamily = AppMonoFont,
+                  fontFeatureSettings = "tnum",
+                ),
                 color = MaterialTheme.colorScheme.primary,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
@@ -1226,23 +1249,23 @@ private fun ThreeColumnMetricStepper(
       ) {
         FilledTonalIconButton(
           onClick = onDecrease,
-          modifier = Modifier.size(34.dp),
+          modifier = Modifier.size(38.dp),
         ) {
           Icon(
             imageVector = Icons.Rounded.Remove,
             contentDescription = decreaseDescription,
-            modifier = Modifier.size(16.dp),
+            modifier = Modifier.size(18.dp),
           )
         }
 
         FilledTonalIconButton(
           onClick = onIncrease,
-          modifier = Modifier.size(34.dp),
+          modifier = Modifier.size(38.dp),
         ) {
           Icon(
             imageVector = Icons.Rounded.Add,
             contentDescription = increaseDescription,
-            modifier = Modifier.size(16.dp),
+            modifier = Modifier.size(18.dp),
           )
         }
       }
@@ -1256,15 +1279,18 @@ private fun OppListSummaryBar(
   modifiedCount: Int,
 ) {
   Row(
-    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
+    modifier = Modifier.fillMaxWidth().height(32.dp).padding(horizontal = 4.dp),
     horizontalArrangement = Arrangement.SpaceBetween,
     verticalAlignment = Alignment.CenterVertically,
   ) {
     Text(
       text = "$oppCount OPPs",
-      style = MaterialTheme.typography.labelLarge,
+      style = MaterialTheme.typography.labelLarge.copy(
+        fontFeatureSettings = "tnum",
+      ),
       fontWeight = FontWeight.SemiBold,
       color = MaterialTheme.colorScheme.onSurfaceVariant,
+      maxLines = 1,
     )
     if (modifiedCount > 0) {
       Surface(
@@ -1273,9 +1299,12 @@ private fun OppListSummaryBar(
       ) {
         Text(
           text = "$modifiedCount edited",
-          style = MaterialTheme.typography.labelSmall,
+          style = MaterialTheme.typography.labelSmall.copy(
+            fontFeatureSettings = "tnum",
+          ),
           fontWeight = FontWeight.Bold,
           color = MaterialTheme.colorScheme.onPrimaryContainer,
+          maxLines = 1,
           modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
         )
       }
@@ -1284,6 +1313,7 @@ private fun OppListSummaryBar(
         text = "Tap any value to edit directly",
         style = MaterialTheme.typography.labelMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
       )
     }
   }

@@ -94,10 +94,9 @@ val OppTypography =
       ),
     labelSmall =
       TextStyle(
-        fontFamily = AppMonoFont,
+        fontFamily = AppSansFont,
         fontWeight = FontWeight.Medium,
         fontSize = 11.sp,
         lineHeight = 14.sp,
-        fontFeatureSettings = "tnum",
       ),
   )

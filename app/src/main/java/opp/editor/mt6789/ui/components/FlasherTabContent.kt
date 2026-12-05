@@ -1,5 +1,6 @@
 package opp.editor.mt6789.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,10 +28,8 @@ import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GppBad
 import androidx.compose.material.icons.rounded.GppGood
-import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -56,9 +55,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import opp.editor.mt6789.data.DeviceSlotInfo
-import opp.editor.mt6789.data.RebootTarget
 import opp.editor.mt6789.data.RootFlasher
-import opp.editor.mt6789.model.BackupFileInfo
 import opp.editor.mt6789.model.FlashPartition
 import opp.editor.mt6789.model.FlashSlotTarget
 import opp.editor.mt6789.model.OppDocument
@@ -75,18 +72,13 @@ fun FlasherTabContent(
   useEditorCpuDocument: Boolean,
   loadedCpuDoc: OppDocument.CpuMcupmDocument?,
   isFlashing: Boolean,
-  availableBackups: List<BackupFileInfo>,
-  isLoadingBackups: Boolean,
   onProbeDevice: () -> Unit,
-  onRefreshBackups: () -> Unit,
-  onRestoreBackup: (BackupFileInfo) -> Unit,
   onSelectPartition: (FlashPartition) -> Unit,
   onSelectSlotTarget: (FlashSlotTarget) -> Unit,
   onPickImageFile: () -> Unit,
   onUseEditorCpuImage: () -> Unit,
   onRequestFlashWithBackup: () -> Unit,
   onRequestFlashWithoutBackup: () -> Unit,
-  onRequestRebootTarget: (RebootTarget) -> Unit,
 ) {
   val hasValidSource =
     (selectedPartition == FlashPartition.MCUPM && useEditorCpuDocument && loadedCpuDoc != null) ||
@@ -114,6 +106,7 @@ fun FlasherTabContent(
         Card(
           colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
           shape = MaterialTheme.shapes.medium,
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)),
         ) {
           Column(
             modifier = Modifier.fillMaxWidth().padding(16.dp),
@@ -260,6 +253,7 @@ fun FlasherTabContent(
         Card(
           colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
           shape = MaterialTheme.shapes.medium,
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)),
         ) {
           Column(
             modifier = Modifier.fillMaxWidth().padding(16.dp),
@@ -397,7 +391,7 @@ fun FlasherTabContent(
             modifier =
               Modifier
                 .fillMaxWidth()
-                .heightIn(min = 48.dp)
+                .heightIn(min = 52.dp)
                 .testTag("flasher_execute_without_backup_button"),
           ) {
             Icon(Icons.Rounded.FlashOn, contentDescription = null, modifier = Modifier.size(19.dp))
@@ -405,142 +399,28 @@ fun FlasherTabContent(
             Text("Flash without Backup")
           }
 
-          if (!deviceInfo.isRootAvailable) {
-            Row(
-              modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
-              horizontalArrangement = Arrangement.Center,
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              Icon(
-                imageVector = Icons.Rounded.FolderOpen,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(14.dp),
-              )
-              Spacer(Modifier.width(6.dp))
-              Text(
-                text = "Backups: ${RootFlasher.BACKUP_DIR_PATH}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
-            }
-          }
-        }
-      }
-
-      if (deviceInfo.isRootAvailable) {
-        item {
-          Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-            shape = MaterialTheme.shapes.medium,
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
           ) {
-            Column(
-              modifier = Modifier.fillMaxWidth().padding(16.dp),
-              verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-              Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-              ) {
-                Row(
-                  modifier = Modifier.weight(1f),
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                  Icon(
-                    Icons.Rounded.History,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp),
-                  )
-                  Column {
-                    Text(
-                      text = "Saved Backups",
-                      style = MaterialTheme.typography.titleSmall,
-                      fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                      text = RootFlasher.BACKUP_DIR_PATH,
-                      style = MaterialTheme.typography.labelSmall,
-                      color = MaterialTheme.colorScheme.onSurfaceVariant,
-                      maxLines = 1,
-                      overflow = TextOverflow.Ellipsis,
-                    )
-                  }
-                }
-                Spacer(Modifier.width(8.dp))
-                FilledTonalIconButton(
-                  onClick = onRefreshBackups,
-                  enabled = !isLoadingBackups && !isFlashing,
-                  modifier = Modifier.size(36.dp).testTag("flasher_refresh_backups_button"),
-                ) {
-                  if (isLoadingBackups) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                  } else {
-                    Icon(
-                      Icons.Rounded.Refresh,
-                      contentDescription = "Refresh saved backups",
-                      modifier = Modifier.size(18.dp),
-                    )
-                  }
-                }
-              }
-
-              if (availableBackups.isEmpty()) {
-                Text(
-                  text = "No backups found yet. Use Flash with Backup to save one automatically.",
-                  style = MaterialTheme.typography.bodySmall,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-              } else {
-                availableBackups.forEach { backup ->
-                  Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                  ) {
-                    Row(
-                      modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                      verticalAlignment = Alignment.CenterVertically,
-                      horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                      Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                          text = backup.fileName,
-                          style = MaterialTheme.typography.bodySmall,
-                          fontWeight = FontWeight.SemiBold,
-                          maxLines = 1,
-                          overflow = TextOverflow.Ellipsis,
-                        )
-                        val hintText =
-                          backup.partitionHint?.partitionName?.let { "$it · " } ?: ""
-                        Text(
-                          text = "$hintText${Formatters.formatFileSize(backup.sizeBytes)}",
-                          style = MaterialTheme.typography.labelSmall,
-                          color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                      }
-                      FilledTonalButton(
-                        onClick = { onRestoreBackup(backup) },
-                        enabled = !isFlashing,
-                        modifier = Modifier.heightIn(min = 40.dp),
-                      ) {
-                        Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Restore", style = MaterialTheme.typography.labelMedium)
-                      }
-                    }
-                  }
-                }
-              }
-            }
+            Icon(
+              imageVector = Icons.Rounded.FolderOpen,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.size(14.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+              text = "Backups: ${RootFlasher.BACKUP_DIR_PATH}",
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
           }
         }
       }
-
     }
   }
 }

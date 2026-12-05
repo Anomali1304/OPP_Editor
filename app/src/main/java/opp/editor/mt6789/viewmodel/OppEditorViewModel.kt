@@ -65,6 +65,7 @@ data class OppEditorUiState(
   val flashProgress: FlashProgress? = null,
   val showFlashConfirmDialog: Boolean = false,
   val showRebootAfterFlashDialog: Boolean = false,
+  val showRebootVariantsDialog: Boolean = false,
   val pendingPowerRebootTarget: RebootTarget? = null,
   val lastFlashResult: FlashExecutionResult? = null,
   val errorDialog: ErrorBannerState? = null,
@@ -950,18 +951,41 @@ class OppEditorViewModel : ViewModel() {
     }
   }
 
+  fun openPowerOptions() {
+    _uiState.update { it.copy(showRebootVariantsDialog = true) }
+  }
+
+  fun dismissPowerOptions() {
+    _uiState.update { it.copy(showRebootVariantsDialog = false) }
+  }
+
   fun requestPowerReboot(target: RebootTarget) {
-    _uiState.update { it.copy(pendingPowerRebootTarget = target) }
+    _uiState.update {
+      it.copy(
+        showRebootVariantsDialog = false,
+        pendingPowerRebootTarget = target,
+      )
+    }
   }
 
   fun dismissPowerRebootDialog() {
-    _uiState.update { it.copy(pendingPowerRebootTarget = null) }
+    _uiState.update {
+      it.copy(
+        pendingPowerRebootTarget = null,
+        showRebootVariantsDialog = true,
+      )
+    }
   }
 
   fun confirmPowerReboot() {
     val target = _uiState.value.pendingPowerRebootTarget ?: return
     viewModelScope.launch {
-      _uiState.update { it.copy(pendingPowerRebootTarget = null) }
+      _uiState.update {
+        it.copy(
+          pendingPowerRebootTarget = null,
+          showRebootVariantsDialog = false,
+        )
+      }
       RootFlasher.rebootDevice(target).fold(
         onSuccess = {
           _uiState.update { it.copy(statusMessage = "Rebooting (${target.buttonLabel})...") }

@@ -1,9 +1,8 @@
 package opp.editor.mt6789.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
@@ -21,44 +20,91 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import opp.editor.mt6789.R
+
+data class SplashIconMetrics(
+  val circleSizePx: Int = 0,
+  val centerInWindowX: Float = Float.NaN,
+  val centerInWindowY: Float = Float.NaN,
+) {
+  val hasMeasuredIcon: Boolean
+    get() = circleSizePx > 0 && !centerInWindowX.isNaN() && !centerInWindowY.isNaN()
+}
 
 @Composable
 fun HomeTabContent(
-  showLogo: Boolean = true,
-  onLogoPositioned: (Rect) -> Unit = {},
-  bottomPadding: androidx.compose.ui.unit.Dp = 80.dp,
+  splashIconMetrics: SplashIconMetrics = SplashIconMetrics(),
+  splashExited: Boolean = true,
+  onSplashFrameReady: () -> Unit = {},
 ) {
   val density = LocalDensity.current
-  val logoSizeDp = 136.dp
-  val logoSizePx = with(density) { logoSizeDp.roundToPx() }
-  // Match ic_splash_logo.xml glyph-to-circle ratio (46.08 / 72 = 0.64 -> 1.152x of circle)
-  val vectorSizeDp = logoSizeDp * 1.152f
+  val defaultCirclePx = with(density) { 135.dp.roundToPx() }
+  val circleSizePx =
+    if (splashIconMetrics.circleSizePx > 0) splashIconMetrics.circleSizePx else defaultCirclePx
+  val circleSizeDp = with(density) { circleSizePx.toDp() }
+  // Exact ic_splash_logo.xml glyph-to-circle ratio (86.4 / 135 = 0.64 -> 1.152x of circle)
+  val vectorSizeDp = circleSizeDp * 1.152f
   val titleGapPx = with(density) { 20.dp.roundToPx() }
 
+  var homeOriginInWindow by remember { mutableStateOf<Offset?>(null) }
+  var homeSizePx by remember { mutableStateOf(IntSize.Zero) }
   var titleHeightPx by remember { mutableIntStateOf(0) }
-  var titleVisible by remember { mutableStateOf(false) }
 
-  LaunchedEffect(Unit) {
-    titleVisible = true
+  val centerOffsetX: Int
+  val centerOffsetY: Int
+  val origin = homeOriginInWindow
+  if (splashIconMetrics.hasMeasuredIcon && origin != null && homeSizePx.width > 0 && homeSizePx.height > 0) {
+    val homeCenterX = origin.x + (homeSizePx.width / 2f)
+    val homeCenterY = origin.y + (homeSizePx.height / 2f)
+    centerOffsetX = (splashIconMetrics.centerInWindowX - homeCenterX).roundToInt()
+    centerOffsetY = (splashIconMetrics.centerInWindowY - homeCenterY).roundToInt()
+  } else {
+    centerOffsetX = 0
+    centerOffsetY = 0
   }
 
+  LaunchedEffect(splashIconMetrics, homeOriginInWindow, homeSizePx) {
+    if (splashIconMetrics.hasMeasuredIcon && homeOriginInWindow != null && homeSizePx.width > 0) {
+      withFrameNanos { }
+      withFrameNanos { }
+      onSplashFrameReady()
+    }
+  }
+
+  val titleProgress by
+    animateFloatAsState(
+      targetValue = if (splashExited) 1f else 0f,
+      animationSpec = tween(durationMillis = 340, delayMillis = 40, easing = FastOutSlowInEasing),
+      label = "home_title_entrance",
+    )
+  val titleSlidePx = with(density) { 14.dp.toPx() }
+
   Box(
-    modifier = Modifier.fillMaxSize().testTag("home_screen_container"),
+    modifier =
+      Modifier
+        .fillMaxSize()
+        .onGloballyPositioned { coords ->
+          homeOriginInWindow = coords.positionInWindow()
+          homeSizePx = coords.size
+        }
+        .testTag("home_screen_container"),
   ) {
     Surface(
       color = MaterialTheme.colorScheme.primaryContainer,
@@ -68,11 +114,8 @@ fun HomeTabContent(
       modifier =
         Modifier
           .align(Alignment.Center)
-          .size(logoSizeDp)
-          .onGloballyPositioned { coordinates ->
-            onLogoPositioned(coordinates.boundsInWindow())
-          }
-          .graphicsLayer { alpha = if (showLogo) 1f else 0f }
+          .offset { IntOffset(centerOffsetX, centerOffsetY) }
+          .size(circleSizeDp)
           .testTag("home_app_logo"),
     ) {
       Box(contentAlignment = Alignment.Center) {
@@ -85,26 +128,25 @@ fun HomeTabContent(
       }
     }
 
-    val titleOffsetY = (logoSizePx / 2) + titleGapPx + (titleHeightPx / 2)
+    val titleOffsetY = centerOffsetY + (circleSizePx / 2) + titleGapPx + (titleHeightPx / 2)
     Box(
       modifier =
         Modifier
           .align(Alignment.Center)
-          .offset { IntOffset(0, titleOffsetY) }
-          .onSizeChanged { titleHeightPx = it.height },
+          .offset { IntOffset(centerOffsetX, titleOffsetY) }
+          .onSizeChanged { titleHeightPx = it.height }
+          .graphicsLayer {
+            alpha = titleProgress
+            translationY = (1f - titleProgress) * titleSlidePx
+          },
     ) {
-      AnimatedVisibility(
-        visible = titleVisible,
-        enter = fadeIn(tween(durationMillis = 220, easing = FastOutSlowInEasing)),
-      ) {
-        Text(
-          text = stringResource(R.string.app_name),
-          style = MaterialTheme.typography.headlineMedium,
-          fontWeight = FontWeight.Bold,
-          color = MaterialTheme.colorScheme.onSurface,
-          modifier = Modifier.testTag("home_app_name"),
-        )
-      }
+      Text(
+        text = stringResource(R.string.app_name),
+        style = MaterialTheme.typography.headlineMedium,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier.testTag("home_app_name"),
+      )
     }
   }
 }
