@@ -66,6 +66,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
@@ -157,6 +158,7 @@ fun FlashLogScreen(
             text = titleText,
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.SemiBold,
+            color = if (lastFlashResult?.success == true) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
           )
@@ -401,7 +403,7 @@ fun FlashLogScreen(
                     trimmed.startsWith("Hint:") || trimmed.startsWith("WARNING:") ->
                       MaterialTheme.colorScheme.tertiary to FontWeight.Medium
                     trimmed.startsWith("====") ->
-                      MaterialTheme.colorScheme.outlineVariant to FontWeight.Normal
+                      MaterialTheme.colorScheme.outline to FontWeight.Normal
                     else ->
                       MaterialTheme.colorScheme.onSurface to FontWeight.Normal
                   }

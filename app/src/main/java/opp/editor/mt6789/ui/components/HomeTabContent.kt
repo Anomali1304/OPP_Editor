@@ -38,11 +38,6 @@ import opp.editor.mt6789.R
 
 @Composable
 fun HomeTabContent(bottomPadding: androidx.compose.ui.unit.Dp = 80.dp) {
-  var visible by remember { mutableStateOf(false) }
-
-  LaunchedEffect(Unit) {
-    visible = true
-  }
 
   Box(
     modifier =
@@ -54,60 +49,38 @@ fun HomeTabContent(bottomPadding: androidx.compose.ui.unit.Dp = 80.dp) {
         .testTag("home_screen_container"),
     contentAlignment = Alignment.Center,
   ) {
-    AnimatedVisibility(
-      visible = visible,
-      enter =
-        fadeIn(tween(durationMillis = 280, easing = FastOutSlowInEasing)) +
-          scaleIn(
-            animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
-            initialScale = 0.94f,
-          ),
+    Column(
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.Center,
     ) {
-      Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+      Surface(
+        color = MaterialTheme.colorScheme.primaryContainer,
+        shape = CircleShape,
+        tonalElevation = 2.dp,
+        shadowElevation = 4.dp,
+        modifier = Modifier.size(136.dp).testTag("home_app_logo"),
       ) {
-        Surface(
-          color = MaterialTheme.colorScheme.primaryContainer,
-          shape = CircleShape,
-          tonalElevation = 2.dp,
-          shadowElevation = 4.dp,
-          modifier = Modifier.size(112.dp).testTag("home_app_logo"),
-        ) {
-          Box(contentAlignment = Alignment.Center) {
-            Icon(
-              painter = painterResource(id = R.drawable.ic_launcher_foreground),
-              contentDescription = stringResource(R.string.app_name),
-              tint = MaterialTheme.colorScheme.onPrimaryContainer,
-              modifier = Modifier.size(88.dp),
-            )
-          }
-        }
-
-        Spacer(modifier = Modifier.height(20.dp))
-
-        Text(
-          text = stringResource(R.string.app_name),
-          style = MaterialTheme.typography.headlineMedium,
-          fontWeight = FontWeight.Bold,
-          color = MaterialTheme.colorScheme.onSurface,
-          modifier = Modifier.testTag("home_app_name"),
-        )
-
-        Spacer(modifier = Modifier.height(6.dp))
-
-        Surface(
-          color = MaterialTheme.colorScheme.surfaceContainerHigh,
-          shape = RoundedCornerShape(12.dp),
-        ) {
-          Text(
-            text = stringResource(R.string.app_subtitle),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+        Box(contentAlignment = Alignment.Center) {
+          Icon(
+            painter = painterResource(id = R.drawable.ic_launcher_foreground),
+            contentDescription = stringResource(R.string.app_name),
+            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+            modifier = Modifier.size(104.dp),
           )
         }
       }
+
+      Spacer(modifier = Modifier.height(20.dp))
+
+      Text(
+        text = stringResource(R.string.app_name),
+        style = MaterialTheme.typography.headlineMedium,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier.testTag("home_app_name"),
+      )
+
+      Spacer(modifier = Modifier.height(6.dp))
     }
   }
 }

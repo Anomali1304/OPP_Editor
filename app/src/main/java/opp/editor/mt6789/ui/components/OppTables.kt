@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
+import opp.editor.mt6789.binary.McupmCodec
 import opp.editor.mt6789.binary.OppValidator
 import opp.editor.mt6789.model.CpuCluster
 import opp.editor.mt6789.model.OppDocument
@@ -293,7 +294,6 @@ fun GpuOppTabContent(
         ) {
           CompactSyncToggleCard(
             title = "Sync OPPs",
-            subtitle = "Shift Freq, Volt & VSRAM",
             icon = Icons.Rounded.Sync,
             checked = syncAll,
             onToggle = { syncAll = it },
@@ -302,7 +302,6 @@ fun GpuOppTabContent(
           )
           CompactSyncToggleCard(
             title = "Auto VSRAM",
-            subtitle = "Follow Volt (≥ 750 mV)",
             icon = Icons.Rounded.FlashOn,
             checked = autoVsram,
             onToggle = { autoVsram = it },
@@ -601,7 +600,6 @@ private fun SingleSyncModeCard(
 @Composable
 private fun CompactSyncToggleCard(
   title: String,
-  subtitle: String,
   icon: ImageVector,
   checked: Boolean,
   onToggle: (Boolean) -> Unit,
@@ -635,32 +633,19 @@ private fun CompactSyncToggleCard(
           },
         modifier = Modifier.size(18.dp),
       )
-      Column(modifier = Modifier.weight(1f)) {
-        Text(
-          text = title,
-          style = MaterialTheme.typography.labelMedium,
-          fontWeight = FontWeight.SemiBold,
-          color =
-            if (checked) {
-              MaterialTheme.colorScheme.onSecondaryContainer
-            } else {
-              MaterialTheme.colorScheme.onSurface
-            },
-          maxLines = 1,
-        )
-        Text(
-          text = subtitle,
-          style = MaterialTheme.typography.labelSmall,
-          color =
-            if (checked) {
-              MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
-            } else {
-              MaterialTheme.colorScheme.onSurfaceVariant
-            },
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-        )
-      }
+      Text(
+        text = title,
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.SemiBold,
+        color =
+          if (checked) {
+            MaterialTheme.colorScheme.onSecondaryContainer
+          } else {
+            MaterialTheme.colorScheme.onSurface
+          },
+        maxLines = 1,
+        modifier = Modifier.weight(1f),
+      )
       Switch(
         checked = checked,
         onCheckedChange = onToggle,
@@ -987,6 +972,7 @@ private fun TwoColumnMetricStepper(
   onIncrease: () -> Unit,
   decreaseDescription: String,
   increaseDescription: String,
+  origText: String? = null,
   modifier: Modifier = Modifier,
 ) {
   Surface(
@@ -1012,12 +998,6 @@ private fun TwoColumnMetricStepper(
           letterSpacing = 0.6.sp,
           color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
         )
-        Icon(
-          imageVector = Icons.Rounded.Edit,
-          contentDescription = "Tap to type value",
-          tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
-          modifier = Modifier.size(13.dp),
-        )
       }
 
       Surface(
@@ -1026,27 +1006,42 @@ private fun TwoColumnMetricStepper(
         color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.65f),
         modifier = Modifier.fillMaxWidth(),
       ) {
-        Row(
+        Column(
           modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp, horizontal = 8.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.Center,
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.Center,
         ) {
-          Text(
-            text = valueText,
-            style = MaterialTheme.typography.titleLarge.copy(
-              fontFamily = AppMonoFont,
-              fontFeatureSettings = "tnum",
-            ),
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurface,
-          )
-          Spacer(Modifier.width(5.dp))
-          Text(
-            text = unitText,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            fontWeight = FontWeight.Medium,
-          )
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Text(
+              text = valueText,
+              style = MaterialTheme.typography.titleLarge.copy(
+                fontFamily = AppMonoFont,
+                fontFeatureSettings = "tnum",
+              ),
+              fontWeight = FontWeight.Bold,
+              color = MaterialTheme.colorScheme.onSurface,
+            )
+            Spacer(Modifier.width(5.dp))
+            Text(
+              text = unitText,
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              fontWeight = FontWeight.Medium,
+            )
+          }
+          if (origText != null) {
+            Text(
+              text = origText,
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.primary,
+              fontWeight = FontWeight.SemiBold,
+              maxLines = 1,
+            )
+          }
         }
       }
 
@@ -1093,6 +1088,7 @@ private fun ThreeColumnMetricStepper(
   increaseDescription: String,
   badgeText: String? = null,
   badgeIsError: Boolean = false,
+  origText: String? = null,
   modifier: Modifier = Modifier,
 ) {
   Surface(
@@ -1140,13 +1136,6 @@ private fun ThreeColumnMetricStepper(
               modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
             )
           }
-        } else {
-          Icon(
-            imageVector = Icons.Rounded.Edit,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f),
-            modifier = Modifier.size(11.dp),
-          )
         }
       }
 
@@ -1177,6 +1166,15 @@ private fun ThreeColumnMetricStepper(
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
+          if (origText != null) {
+            Text(
+              text = origText,
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.primary,
+              fontWeight = FontWeight.SemiBold,
+              maxLines = 1,
+            )
+          }
         }
       }
 

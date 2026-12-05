@@ -305,7 +305,7 @@ class OppEditorViewModelTest {
     val entry0 = doc.entries[0]
     val entry1 = doc.entries[1]
 
-    // 1. Shift frequency with syncFreq = true
+    // 1. Shift frequency with sync = true
     val errFreq = vm.updateGpuEntry(
       index = 0,
       freqKhz = entry0.freqKhz - 25_000L,
@@ -313,7 +313,7 @@ class OppEditorViewModelTest {
       vsram = entry0.vsram,
       posdiv = entry0.posdiv,
       vaging = entry0.vaging,
-      syncFreq = true,
+      sync = true,
       syncVsram = false,
     )
     assertNull(errFreq)
@@ -337,8 +337,8 @@ class OppEditorViewModelTest {
     val docAfterVsram = vm.uiState.value.gpuDocument!!
     assertEquals(80_000L, docAfterVsram.entries[0].volt)
     assertEquals(80_000L, docAfterVsram.entries[0].vsram)
-    assertEquals(entry1.volt + voltDelta, docAfterVsram.entries[1].volt)
-    assertEquals(maxOf(entry1.vsram + voltDelta, maxOf(docAfterVsram.entries[1].volt, 75_000L)), docAfterVsram.entries[1].vsram)
+    assertEquals(docAfterFreq.entries[1].volt + voltDelta, docAfterVsram.entries[1].volt)
+    assertEquals(maxOf(docAfterFreq.entries[1].vsram + voltDelta, maxOf(docAfterVsram.entries[1].volt, 75_000L)), docAfterVsram.entries[1].vsram)
   }
 
   private fun buildStockMcupm(): ByteArray {
