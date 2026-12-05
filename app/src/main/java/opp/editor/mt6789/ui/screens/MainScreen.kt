@@ -5,12 +5,17 @@ import androidx.activity.BackEventCompat
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -53,6 +58,7 @@ import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material3.Button
@@ -117,6 +123,7 @@ import opp.editor.mt6789.ui.components.ExitConfirmDialog
 import opp.editor.mt6789.ui.components.FlasherTabContent
 import opp.editor.mt6789.ui.components.GpuOppTabContent
 import opp.editor.mt6789.ui.components.HomeTabContent
+import opp.editor.mt6789.ui.components.RebootVariantsDialog
 import opp.editor.mt6789.viewmodel.OppEditorUiState
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -155,6 +162,7 @@ fun MainScreen(
   var editingCpuEntryIndex by remember { mutableStateOf<Int?>(null) }
   var editingGpuEntryIndex by remember { mutableStateOf<Int?>(null) }
   var showExitConfirmDialog by remember { mutableStateOf(false) }
+  var showRebootVariantsPopup by remember { mutableStateOf(false) }
 
   val mainPagerState = rememberPagerState(
     initialPage = uiState.selectedTab.ordinal,
@@ -264,6 +272,18 @@ fun MainScreen(
               modifier = Modifier.testTag("bottom_tab_${tab.name.lowercase()}"),
             )
           }
+          Spacer(Modifier.weight(1f))
+          AnimatedVisibility(
+            visible = uiState.selectedTab == MainTab.FLASHER,
+            enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = 0.8f),
+            exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 0.8f),
+            modifier = Modifier.padding(bottom = 16.dp),
+          ) {
+            FloatingRebootCircleButton(
+              enabled = !uiState.isFlashing,
+              onClick = { showRebootVariantsPopup = true },
+            )
+          }
         }
       }
 
@@ -278,6 +298,9 @@ fun MainScreen(
           derivedStateOf {
             MainTab.entries.getOrNull(mainPagerState.currentPage) ?: uiState.selectedTab
           }
+        }
+        val isFlasherTab by remember(mainPagerState) {
+          derivedStateOf { activePageTab == MainTab.FLASHER }
         }
         val showEditorToolbar by remember(uiState.cpuDocument, uiState.gpuDocument) {
           derivedStateOf {
@@ -340,26 +363,9 @@ fun MainScreen(
                 MainTab.CPU -> {
                   val cpuDoc = uiState.cpuDocument
                   Column(modifier = Modifier.fillMaxSize()) {
-                    val headerSubtitle =
-                      if (cpuDoc == null) {
-                        null
-                      } else {
-                        val certBadge =
-                          when (cpuDoc.certHashStatus) {
-                            opp.editor.mt6789.model.CertHashStatus.OK -> " · Hash OK"
-                            opp.editor.mt6789.model.CertHashStatus.MISMATCH -> " · Hash mismatch"
-                            opp.editor.mt6789.model.CertHashStatus.NOT_FOUND -> ""
-                          }
-                        val mod = cpuDoc.visibleModifiedCount
-                        if (mod > 0) {
-                          "${cpuDoc.fileName} · $mod edited$certBadge"
-                        } else {
-                          "${cpuDoc.fileName}$certBadge"
-                        }
-                      }
                     TabHeaderBar(
                       title = "CPU",
-                      subtitle = headerSubtitle,
+                      subtitle = cpuDoc?.fileName,
                       windowInsets = headerWindowInsets,
                     )
                     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -397,17 +403,9 @@ fun MainScreen(
                 MainTab.GPU -> {
                   val gpuDoc = uiState.gpuDocument
                   Column(modifier = Modifier.fillMaxSize()) {
-                    val headerSubtitle =
-                      if (gpuDoc == null) {
-                        null
-                      } else if (gpuDoc.modifiedCount > 0) {
-                        "${gpuDoc.fileName} · ${gpuDoc.modifiedCount} edited"
-                      } else {
-                        "${gpuDoc.fileName} · ${gpuDoc.entries.size} OPPs"
-                      }
                     TabHeaderBar(
                       title = "GPU",
-                      subtitle = headerSubtitle,
+                      subtitle = gpuDoc?.fileName,
                       windowInsets = headerWindowInsets,
                     )
                     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -438,15 +436,16 @@ fun MainScreen(
 
                 MainTab.FLASHER -> {
                   Column(modifier = Modifier.fillMaxSize()) {
-                    val flashSource = uiState.activeFlashSourceName
+                    val activeFlashFile =
+                      when {
+                        uiState.flashPartition == FlashPartition.MCUPM &&
+                          uiState.flashUseEditorCpuDoc &&
+                          uiState.cpuDocument != null -> uiState.cpuDocument.fileName
+                        else -> uiState.flashPickedImageName
+                      }
                     TabHeaderBar(
                       title = "Partition Flasher",
-                      subtitle =
-                        if (flashSource != null) {
-                          "${uiState.flashPartition.partitionName} · $flashSource"
-                        } else {
-                          null
-                        },
+                      subtitle = activeFlashFile,
                       windowInsets = headerWindowInsets,
                     )
                     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -505,7 +504,7 @@ fun MainScreen(
             Modifier
               .align(Alignment.BottomCenter)
               .navigationBarsPadding()
-              .padding(horizontal = 16.dp, vertical = 12.dp),
+              .padding(horizontal = 12.dp, vertical = 12.dp),
         ) {
           AnimatedVisibility(
             visible = showEditorToolbar,
@@ -535,13 +534,110 @@ fun MainScreen(
           }
 
           if (!useNavigationRail) {
-            FloatingBottomBar(
-              pagerState = mainPagerState,
-              onSelectTab = navigateToTab,
-            )
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.Center,
+              modifier =
+                Modifier
+                  .widthIn(max = 440.dp)
+                  .fillMaxWidth()
+                  .animateContentSize(
+                    animationSpec =
+                      spring(
+                        dampingRatio = 0.84f,
+                        stiffness = Spring.StiffnessMediumLow,
+                      ),
+                  ),
+            ) {
+              FloatingBottomBar(
+                pagerState = mainPagerState,
+                onSelectTab = navigateToTab,
+                modifier = Modifier.weight(1f),
+              )
+
+              AnimatedVisibility(
+                visible = isFlasherTab,
+                enter =
+                  fadeIn(tween(durationMillis = 200)) +
+                    expandHorizontally(
+                      expandFrom = Alignment.Start,
+                      animationSpec =
+                        spring(
+                          dampingRatio = 0.84f,
+                          stiffness = Spring.StiffnessMediumLow,
+                        ),
+                    ) +
+                    scaleIn(
+                      initialScale = 0.72f,
+                      animationSpec =
+                        spring(
+                          dampingRatio = 0.74f,
+                          stiffness = Spring.StiffnessMediumLow,
+                        ),
+                    ),
+                exit =
+                  fadeOut(tween(durationMillis = 150)) +
+                    shrinkHorizontally(
+                      shrinkTowards = Alignment.Start,
+                      animationSpec =
+                        spring(
+                          dampingRatio = 0.86f,
+                          stiffness = Spring.StiffnessMediumLow,
+                        ),
+                    ) +
+                    scaleOut(
+                      targetScale = 0.72f,
+                      animationSpec = tween(durationMillis = 150),
+                    ),
+              ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                  Spacer(Modifier.width(8.dp))
+                  FloatingRebootCircleButton(
+                    enabled = !uiState.isFlashing,
+                    onClick = { showRebootVariantsPopup = true },
+                  )
+                }
+              }
+            }
           }
         }
+
+        if (showRebootVariantsPopup) {
+          RebootVariantsDialog(
+            onSelectTarget = { target ->
+              showRebootVariantsPopup = false
+              onRequestRebootTarget(target)
+            },
+            onDismiss = { showRebootVariantsPopup = false },
+          )
+        }
       }
+    }
+  }
+}
+
+@Composable
+private fun FloatingRebootCircleButton(
+  enabled: Boolean,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  Surface(
+    onClick = onClick,
+    enabled = enabled,
+    color = MaterialTheme.colorScheme.secondaryContainer,
+    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+    shape = CircleShape,
+    tonalElevation = 3.dp,
+    shadowElevation = 6.dp,
+    modifier = modifier.size(56.dp).testTag("flasher_power_popup_button"),
+  ) {
+    Box(contentAlignment = Alignment.Center) {
+      Icon(
+        imageVector = Icons.Rounded.PowerSettingsNew,
+        contentDescription = "Reboot options",
+        modifier = Modifier.size(22.dp),
+      )
     }
   }
 }
@@ -562,7 +658,7 @@ private fun FloatingBottomBar(
     shape = CircleShape,
     tonalElevation = 3.dp,
     shadowElevation = 6.dp,
-    modifier = modifier.widthIn(max = 400.dp).fillMaxWidth(),
+    modifier = modifier.fillMaxWidth(),
   ) {
     BoxWithConstraints(modifier = Modifier.fillMaxWidth().padding(4.dp)) {
       val slotWidth = maxWidth / tabs.size
@@ -627,14 +723,14 @@ private fun FloatingTabPill(
   ) {
     Row(
       verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(5.dp),
-      modifier = Modifier.padding(horizontal = 6.dp),
+      horizontalArrangement = Arrangement.spacedBy(4.dp),
+      modifier = Modifier.padding(horizontal = 4.dp),
     ) {
       Icon(
         imageVector = icon,
         contentDescription = null,
         tint = contentColor,
-        modifier = Modifier.size(18.dp),
+        modifier = Modifier.size(17.dp),
       )
       Text(
         text = label,

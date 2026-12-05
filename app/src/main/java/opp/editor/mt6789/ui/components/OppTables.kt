@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.SettingsBackupRestore
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -129,7 +130,7 @@ fun CpuOppTabContent(
         item(key = "cpu_sync_${activeTable.cluster.name}") {
           SingleSyncModeCard(
             title = "Sync OPPs",
-            subtitle = if (syncMode) "Shift other OPPs proportionally" else "Edit this OPP only",
+            subtitle = if (syncMode) "Shift other OPPs proportionally" else "Edit a single OPP only",
             checked = syncMode,
             onToggle = { syncMode = it },
             icon = Icons.Rounded.Sync,
@@ -766,7 +767,7 @@ private fun CpuOppCard(
           title = "FREQUENCY",
           valueText = "$freqMhz",
           unitText = "MHz",
-          origText = if (freqMhz != origFreqMhz) "Orig: $origFreqMhz MHz" else null,
+          origText = if (freqMhz != origFreqMhz) "$origFreqMhz MHz" else null,
           onTapValue = onFreqTap,
           onDecrease = { onFreqDelta(-25) },
           onIncrease = { onFreqDelta(25) },
@@ -779,7 +780,7 @@ private fun CpuOppCard(
           title = "VOLTAGE",
           valueText = Formatters.formatMvValue(volt10uV),
           unitText = "mV",
-          origText = if (volt10uV != origVolt10uV) "Orig: ${Formatters.formatMvValue(origVolt10uV)} mV" else null,
+          origText = if (volt10uV != origVolt10uV) "${Formatters.formatMvValue(origVolt10uV)} mV" else null,
           onTapValue = onVoltTap,
           onDecrease = { onVoltDelta(-625) },
           onIncrease = { onVoltDelta(625) },
@@ -934,7 +935,7 @@ private fun GpuOppCard(
           title = "FREQ",
           valueText = Formatters.formatMhzValueFromKhz(freqKhz),
           unitText = "MHz",
-          origText = if (freqKhz != origFreqKhz) "Orig: ${Formatters.formatMhzValueFromKhz(origFreqKhz)}" else null,
+          origText = if (freqKhz != origFreqKhz) Formatters.formatMhzValueFromKhz(origFreqKhz) else null,
           onTapValue = onFreqTap,
           onDecrease = { onFreqDelta(-25000L) },
           onIncrease = { onFreqDelta(25000L) },
@@ -947,7 +948,7 @@ private fun GpuOppCard(
           title = "VOLT",
           valueText = Formatters.formatMvValue(volt10uV),
           unitText = "mV",
-          origText = if (volt10uV != origVolt10uV) "Orig: ${Formatters.formatMvValue(origVolt10uV)}" else null,
+          origText = if (volt10uV != origVolt10uV) Formatters.formatMvValue(origVolt10uV) else null,
           onTapValue = onVoltTap,
           onDecrease = { onVoltDelta(-625L) },
           onIncrease = { onVoltDelta(625L) },
@@ -965,7 +966,7 @@ private fun GpuOppCard(
           badgeIsError = margin10uV < 0L,
           valueText = Formatters.formatMvValue(vsram10uV),
           unitText = "mV",
-          origText = if (vsram10uV != origVsram10uV) "Orig: ${Formatters.formatMvValue(origVsram10uV)}" else null,
+          origText = if (vsram10uV != origVsram10uV) Formatters.formatMvValue(origVsram10uV) else null,
           onTapValue = onVsramTap,
           onDecrease = { onVsramDelta(-625L) },
           onIncrease = { onVsramDelta(625L) },
@@ -1050,13 +1051,25 @@ private fun TwoColumnMetricStepper(
             )
           }
           if (origText != null) {
-            Text(
-              text = origText,
-              style = MaterialTheme.typography.labelSmall,
-              color = MaterialTheme.colorScheme.primary,
-              fontWeight = FontWeight.SemiBold,
-              maxLines = 1,
-            )
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.SettingsBackupRestore,
+                contentDescription = "Default value",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(11.dp),
+              )
+              Text(
+                text = origText,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
+              )
+            }
           }
         }
       }
@@ -1183,13 +1196,25 @@ private fun ThreeColumnMetricStepper(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
           if (origText != null) {
-            Text(
-              text = origText,
-              style = MaterialTheme.typography.labelSmall,
-              color = MaterialTheme.colorScheme.primary,
-              fontWeight = FontWeight.SemiBold,
-              maxLines = 1,
-            )
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.SettingsBackupRestore,
+                contentDescription = "Default value",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(10.dp),
+              )
+              Text(
+                text = origText,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
+              )
+            }
           }
         }
       }

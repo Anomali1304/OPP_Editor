@@ -200,7 +200,7 @@ fun CpuEditSheet(
 
       SheetToggleSurface(
         title = "Sync OPPs",
-        subtitle = if (syncEnabled) "Shift other OPPs proportionally" else "Edit this OPP only",
+        subtitle = if (syncEnabled) "Shift other OPPs proportionally" else "Edit a single OPP only",
         checked = syncEnabled,
         onCheckedChange = { syncEnabled = it },
         testTag = "cpu_sync_switch",
@@ -586,7 +586,7 @@ fun GpuEditSheet(
 
       SheetToggleSurface(
         title = "Sync OPPs",
-        subtitle = if (syncEnabled) "Shift other OPPs proportionally" else "Edit this OPP only",
+        subtitle = if (syncEnabled) "Shift other OPPs proportionally" else "Edit a single OPP only",
         checked = syncEnabled,
         onCheckedChange = { syncEnabled = it },
         testTag = "gpu_sync_switch",

@@ -2,7 +2,6 @@ package opp.editor.mt6789.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.foundation.layout.Box
@@ -54,13 +53,6 @@ fun HomeTabContent(
   var titleHeightPx by remember { mutableIntStateOf(0) }
   var titleVisible by remember { mutableStateOf(false) }
 
-  val logoAlpha by
-    animateFloatAsState(
-      targetValue = if (showLogo) 1f else 0f,
-      animationSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing),
-      label = "home_logo_alpha",
-    )
-
   LaunchedEffect(Unit) {
     titleVisible = true
   }
@@ -80,7 +72,7 @@ fun HomeTabContent(
           .onGloballyPositioned { coordinates ->
             onLogoPositioned(coordinates.boundsInWindow())
           }
-          .graphicsLayer { alpha = logoAlpha }
+          .graphicsLayer { alpha = if (showLogo) 1f else 0f }
           .testTag("home_app_logo"),
     ) {
       Box(contentAlignment = Alignment.Center) {

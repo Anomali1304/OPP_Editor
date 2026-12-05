@@ -73,12 +73,13 @@ class MainActivity : ComponentActivity() {
   private fun runSplashMorphExit(splashScreenView: android.window.SplashScreenView) {
     val iconView = splashScreenView.iconView
     val targetBounds = homeLogoBounds
-    val interpolator = PathInterpolator(0.2f, 0f, 0f, 1f)
+    val decelerate = PathInterpolator(0.22f, 1f, 0.36f, 1f)
+    val fadeInterpolator = PathInterpolator(0.4f, 0f, 0.2f, 1f)
 
     if (iconView == null || targetBounds == null || iconView.width <= 0 || targetBounds.width <= 0f) {
       homeLogoVisible = true
       ObjectAnimator.ofFloat(splashScreenView, View.ALPHA, 1f, 0f).apply {
-        this.interpolator = interpolator
+        interpolator = fadeInterpolator
         duration = 200L
         doOnEnd { splashScreenView.remove() }
         start()
@@ -94,12 +95,17 @@ class MainActivity : ComponentActivity() {
     if (imageView != null && drawable != null && drawable.intrinsicWidth > 0 && drawable.intrinsicHeight > 0) {
       val mapped = RectF(0f, 0f, drawable.intrinsicWidth.toFloat(), drawable.intrinsicHeight.toFloat())
       imageView.imageMatrix.mapRect(mapped)
-      if (mapped.width() > 1f) {
+      val dBounds = drawable.bounds
+      if (mapped.width() > 1f && (!imageView.imageMatrix.isIdentity || dBounds.width() <= 0)) {
         drawnWidthPx = mapped.width()
         drawnCenterXInView = imageView.paddingLeft + mapped.centerX()
         drawnCenterYInView = imageView.paddingTop + mapped.centerY()
+      } else if (dBounds.width() > 1) {
+        drawnWidthPx = dBounds.width().toFloat()
+        drawnCenterXInView = imageView.paddingLeft + dBounds.exactCenterX()
+        drawnCenterYInView = imageView.paddingTop + dBounds.exactCenterY()
       } else {
-        drawnWidthPx = iconView.width.toFloat()
+        drawnWidthPx = (iconView.width - iconView.paddingLeft - iconView.paddingRight).toFloat()
         drawnCenterXInView = iconView.width / 2f
         drawnCenterYInView = iconView.height / 2f
       }
@@ -122,7 +128,16 @@ class MainActivity : ComponentActivity() {
     iconView.pivotX = drawnCenterXInView
     iconView.pivotY = drawnCenterYInView
 
-    val morphDuration = 260L
+    val bgDrawable = splashScreenView.background?.mutate()
+    if (bgDrawable != null) {
+      splashScreenView.background = bgDrawable
+      ObjectAnimator.ofInt(bgDrawable, "alpha", 255, 0).apply {
+        interpolator = fadeInterpolator
+        duration = 190L
+        start()
+      }
+    }
+
     val morphSet =
       AnimatorSet().apply {
         playTogether(
@@ -131,30 +146,22 @@ class MainActivity : ComponentActivity() {
           ObjectAnimator.ofFloat(iconView, View.TRANSLATION_X, iconView.translationX, deltaX),
           ObjectAnimator.ofFloat(iconView, View.TRANSLATION_Y, iconView.translationY, deltaY),
         )
-        this.interpolator = interpolator
-        duration = morphDuration
+        interpolator = decelerate
+        duration = 240L
       }
 
-    val bgDrawable = splashScreenView.background?.mutate()
-    if (bgDrawable != null) {
-      splashScreenView.background = bgDrawable
-      ObjectAnimator.ofInt(bgDrawable, "alpha", 255, 0).apply {
-        this.interpolator = interpolator
-        duration = 180L
-        start()
+    morphSet.doOnEnd {
+      homeLogoVisible = true
+      splashScreenView.post {
+        val fadeTarget: View = if (bgDrawable != null) iconView else splashScreenView
+        ObjectAnimator.ofFloat(fadeTarget, View.ALPHA, 1f, 0f).apply {
+          interpolator = fadeInterpolator
+          duration = 90L
+          doOnEnd { splashScreenView.remove() }
+          start()
+        }
       }
     }
-
-    splashScreenView.postDelayed({
-      homeLogoVisible = true
-      val fadeTarget: View = if (bgDrawable != null) iconView else splashScreenView
-      ObjectAnimator.ofFloat(fadeTarget, View.ALPHA, 1f, 0f).apply {
-        this.interpolator = interpolator
-        duration = 110L
-        doOnEnd { splashScreenView.remove() }
-        start()
-      }
-    }, morphDuration - 60L)
 
     morphSet.start()
   }
