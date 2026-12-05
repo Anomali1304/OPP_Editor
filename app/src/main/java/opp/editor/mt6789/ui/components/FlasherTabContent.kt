@@ -25,12 +25,14 @@ import androidx.compose.material.icons.rounded.DeveloperBoard
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.GppBad
+import androidx.compose.material.icons.rounded.GppGood
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Restore
-import androidx.compose.material.icons.rounded.Security
-import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -45,6 +47,10 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -55,6 +61,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import opp.editor.mt6789.data.DeviceSlotInfo
+import opp.editor.mt6789.data.RebootTarget
 import opp.editor.mt6789.data.RootFlasher
 import opp.editor.mt6789.model.BackupFileInfo
 import opp.editor.mt6789.model.FlashPartition
@@ -84,10 +91,12 @@ fun FlasherTabContent(
   onUseEditorCpuImage: () -> Unit,
   onRequestFlashWithBackup: () -> Unit,
   onRequestFlashWithoutBackup: () -> Unit,
+  onRequestRebootTarget: (RebootTarget) -> Unit,
 ) {
   val hasValidSource =
     (selectedPartition == FlashPartition.MCUPM && useEditorCpuDocument && loadedCpuDoc != null) ||
       (selectedImageSizeBytes != null && selectedImageSizeBytes > 0L)
+  var showRebootVariantsPopup by remember { mutableStateOf(false) }
 
   Box(
     modifier = Modifier.fillMaxSize(),
@@ -95,7 +104,7 @@ fun FlasherTabContent(
   ) {
     LazyColumn(
       modifier = Modifier.fillMaxSize().widthIn(max = 720.dp),
-      contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
+      contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 124.dp),
       verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
       item {
@@ -537,7 +546,44 @@ fun FlasherTabContent(
           }
         }
       }
+
+      item {
+        Box(
+          modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+          contentAlignment = Alignment.Center,
+        ) {
+          FilledTonalButton(
+            onClick = { showRebootVariantsPopup = true },
+            enabled = !isFlashing,
+            shape = CircleShape,
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 0.dp),
+            modifier = Modifier.heightIn(min = 48.dp).testTag("flasher_power_popup_button"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.PowerSettingsNew,
+              contentDescription = null,
+              modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+              text = "Reboot",
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.SemiBold,
+            )
+          }
+        }
+      }
     }
+  }
+
+  if (showRebootVariantsPopup) {
+    RebootVariantsDialog(
+      onSelectTarget = { target ->
+        showRebootVariantsPopup = false
+        onRequestRebootTarget(target)
+      },
+      onDismiss = { showRebootVariantsPopup = false },
+    )
   }
 }
 
@@ -565,7 +611,7 @@ private fun DeviceStatusStrip(
           when {
             isProbing || !deviceInfo.hasProbed -> MaterialTheme.colorScheme.surfaceContainerHighest
             deviceInfo.isRootAvailable -> MaterialTheme.colorScheme.primaryContainer
-            else -> MaterialTheme.colorScheme.errorContainer
+            else -> MaterialTheme.colorScheme.surfaceContainerHighest
           },
         shape = CircleShape,
         modifier = Modifier.size(40.dp),
@@ -573,13 +619,17 @@ private fun DeviceStatusStrip(
         Box(contentAlignment = Alignment.Center) {
           Icon(
             imageVector =
-              if (deviceInfo.isRootAvailable) Icons.Rounded.VerifiedUser else Icons.Rounded.Security,
+              when {
+                isProbing || !deviceInfo.hasProbed -> Icons.Rounded.Shield
+                deviceInfo.isRootAvailable -> Icons.Rounded.GppGood
+                else -> Icons.Rounded.GppBad
+              },
             contentDescription = null,
             tint =
               when {
                 isProbing || !deviceInfo.hasProbed -> MaterialTheme.colorScheme.onSurfaceVariant
                 deviceInfo.isRootAvailable -> MaterialTheme.colorScheme.onPrimaryContainer
-                else -> MaterialTheme.colorScheme.onErrorContainer
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
               },
             modifier = Modifier.size(20.dp),
           )
@@ -607,9 +657,9 @@ private fun DeviceStatusStrip(
           fontWeight = FontWeight.SemiBold,
           color =
             when {
-              isProbing || !deviceInfo.hasProbed -> MaterialTheme.colorScheme.onSurface
+              isProbing || !deviceInfo.hasProbed -> MaterialTheme.colorScheme.onSurfaceVariant
               deviceInfo.isRootAvailable -> MaterialTheme.colorScheme.primary
-              else -> MaterialTheme.colorScheme.error
+              else -> MaterialTheme.colorScheme.onSurfaceVariant
             },
           maxLines = 1,
         )

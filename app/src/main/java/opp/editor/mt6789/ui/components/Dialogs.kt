@@ -1,20 +1,40 @@
 package opp.editor.mt6789.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.DeveloperMode
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FlashOn
+import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Save
@@ -36,19 +56,29 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import opp.editor.mt6789.R
 import opp.editor.mt6789.data.FlashExecutionResult
+import opp.editor.mt6789.data.RebootTarget
 import opp.editor.mt6789.data.RootFlasher
 import opp.editor.mt6789.model.FlashPartition
 import opp.editor.mt6789.model.FlashSlotTarget
@@ -624,4 +654,257 @@ fun ExitConfirmDialog(
       }
     },
   )
+}
+
+@Composable
+fun PowerRebootConfirmDialog(
+  target: RebootTarget,
+  onConfirm: () -> Unit,
+  onDismiss: () -> Unit,
+) {
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    icon = {
+      Icon(
+        imageVector = Icons.Rounded.RestartAlt,
+        contentDescription = target.dialogTitle,
+        tint = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.size(30.dp),
+      )
+    },
+    title = { Text(target.dialogTitle) },
+    text = {
+      Text(
+        text = target.dialogBody,
+        style = MaterialTheme.typography.bodyMedium,
+      )
+    },
+    confirmButton = {
+      Button(
+        onClick = onConfirm,
+        modifier = Modifier.testTag("confirm_power_reboot_button"),
+      ) {
+        Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(target.buttonLabel)
+      }
+    },
+    dismissButton = {
+      TextButton(
+        onClick = onDismiss,
+        modifier = Modifier.testTag("cancel_power_reboot_button"),
+      ) {
+        Text("Cancel")
+      }
+    },
+  )
+}
+
+@Composable
+fun RebootVariantsDialog(
+  onSelectTarget: (RebootTarget) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val visibleState = remember { MutableTransitionState(false) }
+  val scope = rememberCoroutineScope()
+  var closing by remember { mutableStateOf(false) }
+
+  LaunchedEffect(Unit) {
+    visibleState.targetState = true
+  }
+
+  fun dismissWithAnimation(afterHide: () -> Unit) {
+    if (closing) return
+    closing = true
+    scope.launch {
+      visibleState.targetState = false
+      snapshotFlow { visibleState.isIdle && !visibleState.currentState }.first { it }
+      afterHide()
+    }
+  }
+
+  Dialog(
+    onDismissRequest = { dismissWithAnimation(onDismiss) },
+    properties = DialogProperties(usePlatformDefaultWidth = false),
+  ) {
+    AnimatedVisibility(
+      visibleState = visibleState,
+      enter =
+        fadeIn(animationSpec = tween(durationMillis = 200)) +
+          scaleIn(
+            initialScale = 0.86f,
+            animationSpec =
+              spring(
+                dampingRatio = 0.72f,
+                stiffness = Spring.StiffnessMediumLow,
+              ),
+          ) +
+          slideInVertically(
+            initialOffsetY = { it / 8 },
+            animationSpec =
+              spring(
+                dampingRatio = 0.78f,
+                stiffness = Spring.StiffnessMediumLow,
+              ),
+          ),
+      exit =
+        fadeOut(animationSpec = tween(durationMillis = 140)) +
+          scaleOut(targetScale = 0.90f, animationSpec = tween(durationMillis = 140)) +
+          slideOutVertically(
+            targetOffsetY = { it / 12 },
+            animationSpec = tween(durationMillis = 140),
+          ),
+    ) {
+      Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(28.dp),
+        tonalElevation = 6.dp,
+        shadowElevation = 12.dp,
+        modifier =
+          Modifier
+            .padding(horizontal = 24.dp)
+            .widthIn(max = 360.dp)
+            .fillMaxWidth()
+            .testTag("reboot_variants_popup"),
+      ) {
+        Column(
+          modifier = Modifier.fillMaxWidth().padding(20.dp),
+          verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.padding(bottom = 4.dp),
+          ) {
+            Surface(
+              color = MaterialTheme.colorScheme.primaryContainer,
+              shape = CircleShape,
+              modifier = Modifier.size(40.dp),
+            ) {
+              Box(contentAlignment = Alignment.Center) {
+                Icon(
+                  imageVector = Icons.Rounded.PowerSettingsNew,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                  modifier = Modifier.size(20.dp),
+                )
+              }
+            }
+            Column {
+              Text(
+                text = "Power Options",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+              )
+              Text(
+                text = "Select reboot target",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+          }
+
+          RebootVariantOptionRow(
+            title = RebootTarget.SYSTEM.buttonLabel,
+            subtitle = "Restart Android normally",
+            icon = Icons.Rounded.RestartAlt,
+            badgeBg = MaterialTheme.colorScheme.primaryContainer,
+            badgeFg = MaterialTheme.colorScheme.onPrimaryContainer,
+            testTag = "flasher_reboot_system_button",
+            onClick = { dismissWithAnimation { onSelectTarget(RebootTarget.SYSTEM) } },
+          )
+
+          RebootVariantOptionRow(
+            title = RebootTarget.RECOVERY.buttonLabel,
+            subtitle = "Boot into recovery mode",
+            icon = Icons.Rounded.Build,
+            badgeBg = MaterialTheme.colorScheme.secondaryContainer,
+            badgeFg = MaterialTheme.colorScheme.onSecondaryContainer,
+            testTag = "flasher_reboot_recovery_button",
+            onClick = { dismissWithAnimation { onSelectTarget(RebootTarget.RECOVERY) } },
+          )
+
+          RebootVariantOptionRow(
+            title = RebootTarget.BOOTLOADER.buttonLabel,
+            subtitle = "Boot into fastboot / bootloader",
+            icon = Icons.Rounded.DeveloperMode,
+            badgeBg = MaterialTheme.colorScheme.tertiaryContainer,
+            badgeFg = MaterialTheme.colorScheme.onTertiaryContainer,
+            testTag = "flasher_reboot_bootloader_button",
+            onClick = { dismissWithAnimation { onSelectTarget(RebootTarget.BOOTLOADER) } },
+          )
+
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+            horizontalArrangement = Arrangement.End,
+          ) {
+            TextButton(
+              onClick = { dismissWithAnimation(onDismiss) },
+              modifier = Modifier.testTag("reboot_variants_cancel_button"),
+            ) {
+              Text("Cancel")
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun RebootVariantOptionRow(
+  title: String,
+  subtitle: String,
+  icon: ImageVector,
+  badgeBg: Color,
+  badgeFg: Color,
+  testTag: String,
+  onClick: () -> Unit,
+) {
+  Surface(
+    onClick = onClick,
+    color = MaterialTheme.colorScheme.surfaceContainer,
+    shape = RoundedCornerShape(18.dp),
+    modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp).testTag(testTag),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      Surface(
+        color = badgeBg,
+        shape = CircleShape,
+        modifier = Modifier.size(38.dp),
+      ) {
+        Box(contentAlignment = Alignment.Center) {
+          Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = badgeFg,
+            modifier = Modifier.size(19.dp),
+          )
+        }
+      }
+      Column(modifier = Modifier.weight(1f)) {
+        Text(
+          text = title,
+          style = MaterialTheme.typography.titleSmall,
+          fontWeight = FontWeight.SemiBold,
+          color = MaterialTheme.colorScheme.onSurface,
+        )
+        Text(
+          text = subtitle,
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+      Icon(
+        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.size(20.dp),
+      )
+    }
+  }
 }

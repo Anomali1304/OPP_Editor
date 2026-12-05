@@ -4,10 +4,13 @@ import android.app.Activity
 import androidx.activity.BackEventCompat
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -71,6 +74,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -82,6 +86,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -101,6 +106,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import opp.editor.mt6789.R
+import opp.editor.mt6789.data.RebootTarget
 import opp.editor.mt6789.model.BackupFileInfo
 import opp.editor.mt6789.model.CpuCluster
 import opp.editor.mt6789.model.FlashPartition
@@ -117,6 +123,8 @@ import opp.editor.mt6789.viewmodel.OppEditorUiState
 @Composable
 fun MainScreen(
   uiState: OppEditorUiState,
+  showHomeLogo: Boolean = true,
+  onHomeLogoPositioned: (Rect) -> Unit = {},
   snackbarHostState: SnackbarHostState,
   onSelectTab: (MainTab) -> Unit,
   onPickCpuFile: () -> Unit,
@@ -139,6 +147,7 @@ fun MainScreen(
   onUseEditorCpuImageForFlash: () -> Unit,
   onRequestFlashWithBackup: () -> Unit,
   onRequestFlashWithoutBackup: () -> Unit,
+  onRequestRebootTarget: (RebootTarget) -> Unit,
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
@@ -265,6 +274,21 @@ fun MainScreen(
               if (useNavigationRail) WindowInsetsSides.End else WindowInsetsSides.Horizontal,
           )
 
+        val activePageTab by remember(mainPagerState) {
+          derivedStateOf {
+            MainTab.entries.getOrNull(mainPagerState.currentPage) ?: uiState.selectedTab
+          }
+        }
+        val showEditorToolbar by remember(uiState.cpuDocument, uiState.gpuDocument) {
+          derivedStateOf {
+            when (activePageTab) {
+              MainTab.CPU -> uiState.cpuDocument != null
+              MainTab.GPU -> uiState.gpuDocument != null
+              else -> false
+            }
+          }
+        }
+
         Scaffold(
           containerColor = MaterialTheme.colorScheme.surface,
           contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -279,7 +303,13 @@ fun MainScreen(
                 }
               },
           snackbarHost = {
-            val snackbarBottomPadding = if (useNavigationRail) 16.dp else 80.dp
+            val snackbarBottomPadding =
+              when {
+                useNavigationRail && showEditorToolbar -> 80.dp
+                useNavigationRail -> 16.dp
+                showEditorToolbar -> 144.dp
+                else -> 80.dp
+              }
             SnackbarHost(
               hostState = snackbarHostState,
               modifier = Modifier.navigationBarsPadding().padding(bottom = snackbarBottomPadding),
@@ -300,13 +330,16 @@ fun MainScreen(
             ) { page ->
               when (MainTab.entries[page]) {
                 MainTab.HOME -> {
-                  HomeTabContent(bottomPadding = if (useNavigationRail) 0.dp else 80.dp)
+                  HomeTabContent(
+                    showLogo = showHomeLogo,
+                    onLogoPositioned = onHomeLogoPositioned,
+                    bottomPadding = if (useNavigationRail) 0.dp else 80.dp,
+                  )
                 }
 
                 MainTab.CPU -> {
                   val cpuDoc = uiState.cpuDocument
                   Column(modifier = Modifier.fillMaxSize()) {
-                    val headerTitle = cpuDoc?.fileName ?: "CPU Editor"
                     val headerSubtitle =
                       if (cpuDoc == null) {
                         null
@@ -319,22 +352,15 @@ fun MainScreen(
                           }
                         val mod = cpuDoc.visibleModifiedCount
                         if (mod > 0) {
-                          "$mod edited · Little · Big · Bus$certBadge"
+                          "${cpuDoc.fileName} · $mod edited$certBadge"
                         } else {
-                          "Little · Big · Bus$certBadge"
+                          "${cpuDoc.fileName}$certBadge"
                         }
                       }
                     TabHeaderBar(
-                      title = headerTitle,
+                      title = "CPU",
                       subtitle = headerSubtitle,
                       windowInsets = headerWindowInsets,
-                      hasDocument = cpuDoc != null,
-                      canUndo = uiState.cpuUndoStackSize > 0,
-                      canReset = (cpuDoc?.modifiedCount ?: 0) > 0,
-                      onOpenFile = onPickCpuFile,
-                      onUndo = onUndo,
-                      onReset = onReset,
-                      onExport = onExport,
                     )
                     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                       if (cpuDoc == null) {
@@ -371,26 +397,18 @@ fun MainScreen(
                 MainTab.GPU -> {
                   val gpuDoc = uiState.gpuDocument
                   Column(modifier = Modifier.fillMaxSize()) {
-                    val headerTitle = gpuDoc?.fileName ?: "GPU Editor"
                     val headerSubtitle =
                       if (gpuDoc == null) {
                         null
                       } else if (gpuDoc.modifiedCount > 0) {
-                        "${gpuDoc.modifiedCount} edited · ${gpuDoc.entries.size} OPPs"
+                        "${gpuDoc.fileName} · ${gpuDoc.modifiedCount} edited"
                       } else {
-                        "${gpuDoc.entries.size} OPPs · Voltage & VSRAM"
+                        "${gpuDoc.fileName} · ${gpuDoc.entries.size} OPPs"
                       }
                     TabHeaderBar(
-                      title = headerTitle,
+                      title = "GPU",
                       subtitle = headerSubtitle,
                       windowInsets = headerWindowInsets,
-                      hasDocument = gpuDoc != null,
-                      canUndo = uiState.gpuUndoStackSize > 0,
-                      canReset = (gpuDoc?.modifiedCount ?: 0) > 0,
-                      onOpenFile = onPickGpuFile,
-                      onUndo = onUndo,
-                      onReset = onReset,
-                      onExport = onExport,
                     )
                     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                       if (gpuDoc == null) {
@@ -430,7 +448,6 @@ fun MainScreen(
                           null
                         },
                       windowInsets = headerWindowInsets,
-                      hasDocument = false,
                     )
                     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                       FlasherTabContent(
@@ -462,6 +479,7 @@ fun MainScreen(
                         onUseEditorCpuImage = onUseEditorCpuImageForFlash,
                         onRequestFlashWithBackup = onRequestFlashWithBackup,
                         onRequestFlashWithoutBackup = onRequestFlashWithoutBackup,
+                        onRequestRebootTarget = onRequestRebootTarget,
                       )
                     }
                   }
@@ -480,16 +498,48 @@ fun MainScreen(
           }
         }
 
-        if (!useNavigationRail) {
-          FloatingBottomBar(
-            pagerState = mainPagerState,
-            onSelectTab = navigateToTab,
-            modifier =
-              Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-          )
+        Column(
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.spacedBy(10.dp),
+          modifier =
+            Modifier
+              .align(Alignment.BottomCenter)
+              .navigationBarsPadding()
+              .padding(horizontal = 16.dp, vertical = 12.dp),
+        ) {
+          AnimatedVisibility(
+            visible = showEditorToolbar,
+            enter =
+              fadeIn(tween(durationMillis = 150)) +
+                scaleIn(tween(durationMillis = 150), initialScale = 0.94f),
+            exit =
+              fadeOut(tween(durationMillis = 120)) +
+                scaleOut(tween(durationMillis = 120), targetScale = 0.94f),
+          ) {
+            val canUndo =
+              if (activePageTab == MainTab.CPU) uiState.cpuUndoStackSize > 0
+              else uiState.gpuUndoStackSize > 0
+            val canReset =
+              if (activePageTab == MainTab.CPU) (uiState.cpuDocument?.modifiedCount ?: 0) > 0
+              else (uiState.gpuDocument?.modifiedCount ?: 0) > 0
+            FloatingEditorActionPill(
+              canUndo = canUndo,
+              canReset = canReset,
+              onOpenFile = {
+                if (activePageTab == MainTab.CPU) onPickCpuFile() else onPickGpuFile()
+              },
+              onUndo = onUndo,
+              onReset = onReset,
+              onExport = onExport,
+            )
+          }
+
+          if (!useNavigationRail) {
+            FloatingBottomBar(
+              pagerState = mainPagerState,
+              onSelectTab = navigateToTab,
+            )
+          }
         }
       }
     }
@@ -616,19 +666,89 @@ private fun tabIcon(tab: MainTab, selected: Boolean): ImageVector =
     MainTab.FLASHER -> if (selected) Icons.Rounded.FlashOn else Icons.Outlined.FlashOn
   }
 
+@Composable
+private fun FloatingEditorActionPill(
+  canUndo: Boolean,
+  canReset: Boolean,
+  onOpenFile: () -> Unit,
+  onUndo: () -> Unit,
+  onReset: () -> Unit,
+  onExport: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  Surface(
+    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    shape = CircleShape,
+    tonalElevation = 4.dp,
+    shadowElevation = 6.dp,
+    modifier = modifier,
+  ) {
+    Row(
+      modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+      IconButton(
+        onClick = onOpenFile,
+        modifier = Modifier.testTag("editor_open_file_button"),
+      ) {
+        Icon(
+          imageVector = Icons.Rounded.FolderOpen,
+          contentDescription = "Open File",
+          modifier = Modifier.size(20.dp),
+        )
+      }
+
+      IconButton(
+        onClick = onUndo,
+        enabled = canUndo,
+        modifier = Modifier.testTag("editor_undo_button"),
+      ) {
+        Icon(
+          imageVector = Icons.AutoMirrored.Rounded.Undo,
+          contentDescription = "Undo",
+          modifier = Modifier.size(20.dp),
+        )
+      }
+
+      IconButton(
+        onClick = onReset,
+        enabled = canReset,
+        modifier = Modifier.testTag("editor_reset_button"),
+      ) {
+        Icon(
+          imageVector = Icons.Rounded.Restore,
+          contentDescription = "Reset",
+          modifier = Modifier.size(20.dp),
+        )
+      }
+
+      Spacer(Modifier.width(4.dp))
+
+      FilledTonalButton(
+        onClick = onExport,
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+        shape = CircleShape,
+        modifier = Modifier.height(40.dp).testTag("editor_export_button"),
+      ) {
+        Icon(
+          imageVector = Icons.Rounded.Save,
+          contentDescription = null,
+          modifier = Modifier.size(16.dp),
+        )
+        Spacer(Modifier.width(6.dp))
+        Text("Export", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+      }
+    }
+  }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TabHeaderBar(
   title: String,
   subtitle: String?,
   windowInsets: WindowInsets,
-  hasDocument: Boolean = false,
-  canUndo: Boolean = false,
-  canReset: Boolean = false,
-  onOpenFile: (() -> Unit)? = null,
-  onUndo: (() -> Unit)? = null,
-  onReset: (() -> Unit)? = null,
-  onExport: (() -> Unit)? = null,
 ) {
   CenterAlignedTopAppBar(
     title = {
@@ -651,64 +771,6 @@ private fun TabHeaderBar(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
           )
-        }
-      }
-    },
-    actions = {
-      if (hasDocument) {
-        if (onOpenFile != null) {
-          IconButton(
-            onClick = onOpenFile,
-            modifier = Modifier.testTag("editor_open_file_button"),
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.FolderOpen,
-              contentDescription = "Open File",
-              modifier = Modifier.size(20.dp),
-            )
-          }
-        }
-        if (onUndo != null) {
-          IconButton(
-            onClick = onUndo,
-            enabled = canUndo,
-            modifier = Modifier.testTag("editor_undo_button"),
-          ) {
-            Icon(
-              imageVector = Icons.AutoMirrored.Rounded.Undo,
-              contentDescription = "Undo",
-              modifier = Modifier.size(20.dp),
-            )
-          }
-        }
-        if (onReset != null) {
-          IconButton(
-            onClick = onReset,
-            enabled = canReset,
-            modifier = Modifier.testTag("editor_reset_button"),
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.Restore,
-              contentDescription = "Reset",
-              modifier = Modifier.size(20.dp),
-            )
-          }
-        }
-        if (onExport != null) {
-          FilledTonalButton(
-            onClick = onExport,
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.height(36.dp).padding(end = 4.dp).testTag("editor_export_button"),
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.Save,
-              contentDescription = null,
-              modifier = Modifier.size(16.dp),
-            )
-            Spacer(Modifier.width(6.dp))
-            Text("Export", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-          }
         }
       }
     },

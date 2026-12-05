@@ -80,6 +80,32 @@ sealed interface FlashSource {
   ) : FlashSource
 }
 
+enum class RebootTarget(
+  val buttonLabel: String,
+  val dialogTitle: String,
+  val dialogBody: String,
+  val shellCommand: String,
+) {
+  SYSTEM(
+    buttonLabel = "Reboot",
+    dialogTitle = "Reboot device?",
+    dialogBody = "Your device will restart normally into Android.",
+    shellCommand = "sync && (svc power reboot || reboot)",
+  ),
+  RECOVERY(
+    buttonLabel = "Recovery",
+    dialogTitle = "Reboot to Recovery?",
+    dialogBody = "Your device will restart directly into Recovery mode.",
+    shellCommand = "sync && (svc power reboot recovery || reboot recovery)",
+  ),
+  BOOTLOADER(
+    buttonLabel = "Bootloader",
+    dialogTitle = "Reboot to Bootloader?",
+    dialogBody = "Your device will restart directly into Fastboot / Bootloader mode.",
+    shellCommand = "sync && (svc power reboot bootloader || reboot bootloader)",
+  ),
+}
+
 object RootFlasher {
 
   const val BACKUP_DIR_PATH = "/sdcard/Download/OPP_Editor_Backup"
@@ -769,9 +795,9 @@ object RootFlasher {
     return runShell("su", "-c", flashCmd)
   }
 
-  suspend fun rebootDevice(): Result<Unit> =
+  suspend fun rebootDevice(target: RebootTarget = RebootTarget.SYSTEM): Result<Unit> =
     withContext(Dispatchers.IO) {
-      val res = runShell("su", "-c", "sync && (svc power reboot || reboot)")
+      val res = runShell("su", "-c", target.shellCommand)
       if (res.exitCode == 0) {
         Result.success(Unit)
       } else {

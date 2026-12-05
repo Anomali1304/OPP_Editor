@@ -22,7 +22,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Restore
@@ -123,7 +122,7 @@ fun CpuOppTabContent(
 
       LazyColumn(
         state = listState,
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 120.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 156.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier.fillMaxSize(),
       ) {
@@ -149,10 +148,13 @@ fun CpuOppTabContent(
           items = visibleRows,
           key = { "${activeTable.cluster.name}_${it.index}" },
         ) { entry ->
+          val origDecoded = remember(entry.originalWord0) { McupmCodec.decodeWord0(entry.originalWord0) }
           CpuOppCard(
             index = entry.index,
             freqMhz = entry.freqMhz,
             volt10uV = entry.volt,
+            origFreqMhz = origDecoded.freqMhz,
+            origVolt10uV = origDecoded.volt,
             isModified = entry.isModified,
             testTag = "cpu_row_${entry.index}",
             onRevert = { onRevertCpuEntry(activeTable.cluster, entry.index) },
@@ -283,7 +285,7 @@ fun GpuOppTabContent(
   Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
     LazyColumn(
       state = listState,
-      contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 120.dp),
+      contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 156.dp),
       verticalArrangement = Arrangement.spacedBy(10.dp),
       modifier = Modifier.widthIn(max = 720.dp).fillMaxSize(),
     ) {
@@ -334,6 +336,9 @@ fun GpuOppTabContent(
           freqKhz = entry.freqKhz,
           volt10uV = entry.volt,
           vsram10uV = entry.vsram,
+          origFreqKhz = entry.origFreqKhz,
+          origVolt10uV = entry.origVolt,
+          origVsram10uV = entry.origVsram,
           isModified = entry.isModified,
           hasWarning = showWarning,
           testTag = "gpu_row_${entry.index}",
@@ -635,7 +640,7 @@ private fun CompactSyncToggleCard(
       )
       Text(
         text = title,
-        style = MaterialTheme.typography.labelMedium,
+        style = MaterialTheme.typography.labelLarge,
         fontWeight = FontWeight.SemiBold,
         color =
           if (checked) {
@@ -644,6 +649,7 @@ private fun CompactSyncToggleCard(
             MaterialTheme.colorScheme.onSurface
           },
         maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
         modifier = Modifier.weight(1f),
       )
       Switch(
@@ -660,6 +666,8 @@ private fun CpuOppCard(
   index: Int,
   freqMhz: Int,
   volt10uV: Int,
+  origFreqMhz: Int,
+  origVolt10uV: Int,
   isModified: Boolean,
   testTag: String,
   onRevert: () -> Unit,
@@ -758,6 +766,7 @@ private fun CpuOppCard(
           title = "FREQUENCY",
           valueText = "$freqMhz",
           unitText = "MHz",
+          origText = if (freqMhz != origFreqMhz) "Orig: $origFreqMhz MHz" else null,
           onTapValue = onFreqTap,
           onDecrease = { onFreqDelta(-25) },
           onIncrease = { onFreqDelta(25) },
@@ -770,6 +779,7 @@ private fun CpuOppCard(
           title = "VOLTAGE",
           valueText = Formatters.formatMvValue(volt10uV),
           unitText = "mV",
+          origText = if (volt10uV != origVolt10uV) "Orig: ${Formatters.formatMvValue(origVolt10uV)} mV" else null,
           onTapValue = onVoltTap,
           onDecrease = { onVoltDelta(-625) },
           onIncrease = { onVoltDelta(625) },
@@ -788,6 +798,9 @@ private fun GpuOppCard(
   freqKhz: Long,
   volt10uV: Long,
   vsram10uV: Long,
+  origFreqKhz: Long,
+  origVolt10uV: Long,
+  origVsram10uV: Long,
   isModified: Boolean,
   hasWarning: Boolean,
   testTag: String,
@@ -921,6 +934,7 @@ private fun GpuOppCard(
           title = "FREQ",
           valueText = Formatters.formatMhzValueFromKhz(freqKhz),
           unitText = "MHz",
+          origText = if (freqKhz != origFreqKhz) "Orig: ${Formatters.formatMhzValueFromKhz(origFreqKhz)}" else null,
           onTapValue = onFreqTap,
           onDecrease = { onFreqDelta(-25000L) },
           onIncrease = { onFreqDelta(25000L) },
@@ -933,6 +947,7 @@ private fun GpuOppCard(
           title = "VOLT",
           valueText = Formatters.formatMvValue(volt10uV),
           unitText = "mV",
+          origText = if (volt10uV != origVolt10uV) "Orig: ${Formatters.formatMvValue(origVolt10uV)}" else null,
           onTapValue = onVoltTap,
           onDecrease = { onVoltDelta(-625L) },
           onIncrease = { onVoltDelta(625L) },
@@ -950,6 +965,7 @@ private fun GpuOppCard(
           badgeIsError = margin10uV < 0L,
           valueText = Formatters.formatMvValue(vsram10uV),
           unitText = "mV",
+          origText = if (vsram10uV != origVsram10uV) "Orig: ${Formatters.formatMvValue(origVsram10uV)}" else null,
           onTapValue = onVsramTap,
           onDecrease = { onVsramDelta(-625L) },
           onIncrease = { onVsramDelta(625L) },

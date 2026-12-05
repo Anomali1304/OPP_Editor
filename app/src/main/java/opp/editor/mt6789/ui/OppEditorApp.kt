@@ -16,6 +16,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -23,6 +24,8 @@ import opp.editor.mt6789.model.TargetFileType
 import opp.editor.mt6789.ui.components.ErrorAlertDialog
 import opp.editor.mt6789.ui.components.ExportWarningDialog
 import opp.editor.mt6789.ui.components.FlashConfirmDialog
+import opp.editor.mt6789.ui.components.PowerRebootConfirmDialog
+import opp.editor.mt6789.ui.components.RebootAfterFlashDialog
 import opp.editor.mt6789.ui.components.ResetConfirmDialog
 import opp.editor.mt6789.ui.screens.FlashLogScreen
 import opp.editor.mt6789.ui.screens.MainScreen
@@ -31,6 +34,8 @@ import opp.editor.mt6789.viewmodel.OppEditorViewModel
 
 @Composable
 fun OppEditorApp(
+  showHomeLogo: Boolean = true,
+  onHomeLogoPositioned: (Rect) -> Unit = {},
   viewModel: OppEditorViewModel = viewModel(),
 ) {
   OppEditorTheme {
@@ -79,6 +84,8 @@ fun OppEditorApp(
     Box(modifier = Modifier.fillMaxSize()) {
       MainScreen(
         uiState = uiState,
+        showHomeLogo = showHomeLogo,
+        onHomeLogoPositioned = onHomeLogoPositioned,
         snackbarHostState = snackbarHostState,
         onSelectTab = viewModel::selectTab,
         onPickCpuFile = { openCpuLauncher.launch(arrayOf("*/*")) },
@@ -103,6 +110,7 @@ fun OppEditorApp(
         onUseEditorCpuImageForFlash = viewModel::useEditorCpuImageForFlash,
         onRequestFlashWithBackup = { viewModel.requestFlashConfirm(withBackup = true) },
         onRequestFlashWithoutBackup = { viewModel.requestFlashConfirm(withBackup = false) },
+        onRequestRebootTarget = viewModel::requestPowerReboot,
       )
 
       AnimatedVisibility(
@@ -121,7 +129,7 @@ fun OppEditorApp(
           lastFlashResult = uiState.lastFlashResult,
           snackbarHostState = snackbarHostState,
           onBack = viewModel::closeFlashLogScreen,
-          onReboot = viewModel::rebootDeviceNow,
+          onReboot = viewModel::requestManualRebootDialog,
         )
       }
     }
@@ -158,6 +166,23 @@ fun OppEditorApp(
         backupEnabled = uiState.pendingFlashWithBackup,
         onConfirm = { viewModel.executeFlash(context) },
         onDismiss = viewModel::dismissFlashConfirmDialog,
+      )
+    }
+
+    val lastFlashResult = uiState.lastFlashResult
+    if (uiState.showRebootAfterFlashDialog && lastFlashResult != null) {
+      RebootAfterFlashDialog(
+        result = lastFlashResult,
+        onRebootNow = viewModel::rebootDeviceNow,
+        onLater = viewModel::dismissRebootAfterFlashDialog,
+      )
+    }
+
+    uiState.pendingPowerRebootTarget?.let { rebootTarget ->
+      PowerRebootConfirmDialog(
+        target = rebootTarget,
+        onConfirm = viewModel::confirmPowerReboot,
+        onDismiss = viewModel::dismissPowerRebootDialog,
       )
     }
 

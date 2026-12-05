@@ -16,6 +16,7 @@ import opp.editor.mt6789.binary.OppValidator
 import opp.editor.mt6789.data.DeviceSlotInfo
 import opp.editor.mt6789.data.FlashExecutionResult
 import opp.editor.mt6789.data.FlashSource
+import opp.editor.mt6789.data.RebootTarget
 import opp.editor.mt6789.data.RootFlasher
 import opp.editor.mt6789.data.SafFileIo
 import opp.editor.mt6789.model.BackupFileInfo
@@ -64,6 +65,7 @@ data class OppEditorUiState(
   val flashProgress: FlashProgress? = null,
   val showFlashConfirmDialog: Boolean = false,
   val showRebootAfterFlashDialog: Boolean = false,
+  val pendingPowerRebootTarget: RebootTarget? = null,
   val lastFlashResult: FlashExecutionResult? = null,
   val errorDialog: ErrorBannerState? = null,
   val statusMessage: String? = null,
@@ -948,10 +950,41 @@ class OppEditorViewModel : ViewModel() {
     }
   }
 
+  fun requestPowerReboot(target: RebootTarget) {
+    _uiState.update { it.copy(pendingPowerRebootTarget = target) }
+  }
+
+  fun dismissPowerRebootDialog() {
+    _uiState.update { it.copy(pendingPowerRebootTarget = null) }
+  }
+
+  fun confirmPowerReboot() {
+    val target = _uiState.value.pendingPowerRebootTarget ?: return
+    viewModelScope.launch {
+      _uiState.update { it.copy(pendingPowerRebootTarget = null) }
+      RootFlasher.rebootDevice(target).fold(
+        onSuccess = {
+          _uiState.update { it.copy(statusMessage = "Rebooting (${target.buttonLabel})...") }
+        },
+        onFailure = { err ->
+          _uiState.update {
+            it.copy(
+              errorDialog =
+                ErrorBannerState(
+                  title = "Reboot failed",
+                  detail = err.message ?: "Unable to run reboot command via root.",
+                ),
+            )
+          }
+        },
+      )
+    }
+  }
+
   fun rebootDeviceNow() {
     viewModelScope.launch {
       _uiState.update { it.copy(showRebootAfterFlashDialog = false) }
-      RootFlasher.rebootDevice().fold(
+      RootFlasher.rebootDevice(RebootTarget.SYSTEM).fold(
         onSuccess = {
           _uiState.update { it.copy(statusMessage = "Rebooting device...") }
         },
