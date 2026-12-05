@@ -389,6 +389,29 @@ class OppEditorViewModelTest {
     assertTrue(blScript.contains("/system/bin/svc power reboot bootloader"))
   }
 
+  @Test
+  fun `suggestedExportFilename reflects top frequencies for cpu and gpu documents`() {
+    val vm = OppEditorViewModel()
+    val cpuDoc = (McupmParser.parse("mcupm.img", buildStockMcupm()) as ParseResult.Success).document
+      as OppDocument.CpuMcupmDocument
+    vm.loadParsedDocument(cpuDoc)
+
+    assertEquals("L2000_B2200_BUS1540.img", vm.suggestedExportFilename())
+
+    vm.updateCpuEntry(CpuCluster.LITTLE_CPU, 0, 2300, 105_000, 0)
+    vm.updateCpuEntry(CpuCluster.BIG_CPU, 0, 2600, 108_750, 0)
+    vm.updateCpuEntry(CpuCluster.BUS, 0, 1200, 90_000, 1, sync = true)
+    assertEquals("L2300_B2600_BUS1200.img", vm.suggestedExportFilename())
+
+    val gpuDoc = (Elf64GpuParser.parse("mtk_gpufreq_mt6789.ko", OppBinaryParserTest().buildSyntheticGpuKo()) as ParseResult.Success).document
+      as OppDocument.GpuFreqDocument
+    vm.loadParsedDocument(gpuDoc)
+    val topGpuEntry = gpuDoc.entries.maxBy { it.freqKhz }
+    val expectedGpuMax = Formatters.formatMhzValueFromKhz(topGpuEntry.freqKhz)
+    val expectedGpuVolt = Formatters.formatMvValue(topGpuEntry.volt)
+    assertEquals("GPU${expectedGpuMax}_${expectedGpuVolt}mV.ko", vm.suggestedExportFilename())
+  }
+
   private fun buildStockMcupm(): ByteArray {
     val bytes = ByteArray(McupmCodec.EXPECTED_FILE_SIZE)
     val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)

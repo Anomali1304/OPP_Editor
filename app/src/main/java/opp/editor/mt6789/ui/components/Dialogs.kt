@@ -1,22 +1,33 @@
 package opp.editor.mt6789.ui.components
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -52,10 +63,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -63,7 +74,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
@@ -73,8 +86,9 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
 import opp.editor.mt6789.R
 import opp.editor.mt6789.data.FlashExecutionResult
 import opp.editor.mt6789.data.RebootTarget
@@ -314,80 +328,108 @@ fun FlashConfirmDialog(
 
 @Composable
 fun RebootAfterFlashDialog(
+  visible: Boolean,
   result: FlashExecutionResult,
   onRebootNow: () -> Unit,
   onLater: () -> Unit,
+  onExitFinished: () -> Unit,
 ) {
-  AlertDialog(
+  AnimatedModalShell(
+    visible = visible,
     onDismissRequest = onLater,
-    icon = {
-      Icon(
-        imageVector = Icons.Rounded.CheckCircle,
-        contentDescription = "Flash Complete",
-        tint = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.size(28.dp),
-      )
-    },
-    title = { Text("Flash Complete") },
-    text = {
-      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(
-          text =
-            "Partition ${result.partition.partitionName} was flashed to ${result.flashedSlots.joinToString(", ")}.",
-          style = MaterialTheme.typography.bodyMedium,
-        )
+    onExitFinished = onExitFinished,
+  ) {
+    Surface(
+      color = MaterialTheme.colorScheme.surfaceContainerHigh,
+      shape = RoundedCornerShape(28.dp),
+      tonalElevation = 6.dp,
+      shadowElevation = 12.dp,
+      modifier =
+        Modifier
+          .padding(horizontal = 24.dp)
+          .widthIn(max = 360.dp)
+          .fillMaxWidth(),
+    ) {
+      Column(
+        modifier = Modifier.fillMaxWidth().padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          Surface(
+            color = MaterialTheme.colorScheme.primaryContainer,
+            shape = CircleShape,
+            modifier = Modifier.size(44.dp),
+          ) {
+            Box(contentAlignment = Alignment.Center) {
+              Icon(
+                imageVector = Icons.Rounded.CheckCircle,
+                contentDescription = "Flash Complete",
+                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.size(24.dp),
+              )
+            }
+          }
+          Column {
+            Text(
+              text = "Flash Complete",
+              style = MaterialTheme.typography.titleLarge,
+              fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+              text = "${result.partition.partitionName} → ${result.flashedSlots.joinToString(", ")}",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+        }
+
         if (result.backupFiles.isNotEmpty()) {
           Surface(
             color = MaterialTheme.colorScheme.secondaryContainer,
-            shape = MaterialTheme.shapes.small,
+            shape = RoundedCornerShape(14.dp),
             modifier = Modifier.fillMaxWidth(),
           ) {
-            Column(
-              modifier = Modifier.padding(10.dp),
-              verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-              Text(
-                text = "Saved backups:",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                fontWeight = FontWeight.SemiBold,
-              )
-              result.backupFiles.forEach { path ->
-                Text(
-                  text = "• $path",
-                  style = MaterialTheme.typography.bodySmall,
-                  color = MaterialTheme.colorScheme.onSecondaryContainer,
-                )
-              }
-            }
+            Text(
+              text = "Original partition backed up to OPP_Editor_Backup.",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSecondaryContainer,
+              modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            )
           }
         }
+
         Text(
-          text = "Would you like to reboot your device now to apply the changes, or later?",
+          text = "Restart your device now to apply the new partition image, or reboot later.",
           style = MaterialTheme.typography.bodyMedium,
-          fontWeight = FontWeight.Medium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+
+        Row(
+          modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+          horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+        ) {
+          TextButton(
+            onClick = onLater,
+            modifier = Modifier.testTag("flash_reboot_later_button"),
+          ) {
+            Text("Later")
+          }
+          Button(
+            onClick = onRebootNow,
+            shape = CircleShape,
+            modifier = Modifier.testTag("flash_reboot_now_button"),
+          ) {
+            Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Reboot Now")
+          }
+        }
       }
-    },
-    confirmButton = {
-      Button(
-        onClick = onRebootNow,
-        modifier = Modifier.testTag("flash_reboot_now_button"),
-      ) {
-        Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(8.dp))
-        Text("Reboot Now")
-      }
-    },
-    dismissButton = {
-      TextButton(
-        onClick = onLater,
-        modifier = Modifier.testTag("flash_reboot_later_button"),
-      ) {
-        Text("Later")
-      }
-    },
-  )
+    }
+  }
 }
 
 @Composable
@@ -657,197 +699,362 @@ fun ExitConfirmDialog(
 }
 
 @Composable
-fun PowerRebootConfirmDialog(
-  target: RebootTarget,
-  onConfirm: () -> Unit,
-  onDismiss: () -> Unit,
-) {
-  AlertDialog(
-    onDismissRequest = onDismiss,
-    icon = {
-      Icon(
-        imageVector = Icons.Rounded.RestartAlt,
-        contentDescription = target.dialogTitle,
-        tint = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.size(28.dp),
-      )
-    },
-    title = { Text(target.dialogTitle) },
-    text = {
-      Text(
-        text = target.dialogBody,
-        style = MaterialTheme.typography.bodyMedium,
-      )
-    },
-    confirmButton = {
-      Button(
-        onClick = onConfirm,
-        modifier = Modifier.testTag("confirm_power_reboot_button"),
-      ) {
-        Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(8.dp))
-        Text(target.buttonLabel)
-      }
-    },
-    dismissButton = {
-      TextButton(
-        onClick = onDismiss,
-        modifier = Modifier.testTag("cancel_power_reboot_button"),
-      ) {
-        Text("Cancel")
-      }
-    },
-  )
-}
-
-@Composable
-fun RebootVariantsDialog(
+fun PowerRebootHostDialog(
+  showOptions: Boolean,
+  pendingTarget: RebootTarget?,
   onSelectTarget: (RebootTarget) -> Unit,
-  onDismiss: () -> Unit,
+  onConfirmReboot: () -> Unit,
+  onDismissConfirm: () -> Unit,
+  onDismissOptions: () -> Unit,
+  onExitFinished: () -> Unit,
 ) {
-  val visibleState = remember { MutableTransitionState(false) }
-  val scope = rememberCoroutineScope()
-  var closing by remember { mutableStateOf(false) }
-
-  LaunchedEffect(Unit) {
-    visibleState.targetState = true
+  val isVisible = showOptions || pendingTarget != null
+  var stableDisplayTarget by remember { mutableStateOf(pendingTarget) }
+  if (pendingTarget != null) {
+    stableDisplayTarget = pendingTarget
+  } else if (showOptions) {
+    stableDisplayTarget = null
   }
 
-  fun dismissWithAnimation(afterHide: () -> Unit) {
-    if (closing) return
-    closing = true
-    scope.launch {
-      visibleState.targetState = false
-      snapshotFlow { visibleState.isIdle && !visibleState.currentState }.first { it }
-      afterHide()
-    }
-  }
-
-  Dialog(
-    onDismissRequest = { dismissWithAnimation(onDismiss) },
-    properties = DialogProperties(usePlatformDefaultWidth = false),
+  AnimatedModalShell(
+    visible = isVisible,
+    onDismissRequest = {
+      if (pendingTarget != null) {
+        onDismissConfirm()
+      } else {
+        onDismissOptions()
+      }
+    },
+    onExitFinished = onExitFinished,
   ) {
-    AnimatedVisibility(
-      visibleState = visibleState,
-      enter =
-        fadeIn(animationSpec = tween(durationMillis = 200)) +
-          scaleIn(
-            initialScale = 0.86f,
-            animationSpec =
-              spring(
-                dampingRatio = 0.72f,
-                stiffness = Spring.StiffnessMediumLow,
-              ),
-          ) +
-          slideInVertically(
-            initialOffsetY = { it / 8 },
-            animationSpec =
-              spring(
-                dampingRatio = 0.78f,
-                stiffness = Spring.StiffnessMediumLow,
-              ),
-          ),
-      exit =
-        fadeOut(animationSpec = tween(durationMillis = 140)) +
-          scaleOut(targetScale = 0.90f, animationSpec = tween(durationMillis = 140)) +
-          slideOutVertically(
-            targetOffsetY = { it / 12 },
-            animationSpec = tween(durationMillis = 140),
-          ),
+    Surface(
+      color = MaterialTheme.colorScheme.surfaceContainerHigh,
+      shape = RoundedCornerShape(28.dp),
+      tonalElevation = 6.dp,
+      shadowElevation = 12.dp,
+      modifier =
+        Modifier
+          .padding(horizontal = 24.dp)
+          .widthIn(max = 360.dp)
+          .fillMaxWidth()
+          .testTag("reboot_variants_popup"),
     ) {
-      Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shape = RoundedCornerShape(28.dp),
-        tonalElevation = 6.dp,
-        shadowElevation = 12.dp,
-        modifier =
-          Modifier
-            .padding(horizontal = 24.dp)
-            .widthIn(max = 360.dp)
-            .fillMaxWidth()
-            .testTag("reboot_variants_popup"),
-      ) {
-        Column(
-          modifier = Modifier.fillMaxWidth().padding(20.dp),
-          verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-          Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.padding(bottom = 4.dp),
+      AnimatedContent(
+        targetState = stableDisplayTarget,
+        transitionSpec = {
+          val spec = spring<androidx.compose.ui.unit.IntOffset>(
+            dampingRatio = 0.82f,
+            stiffness = Spring.StiffnessMediumLow,
+          )
+          if (targetState != null) {
+            (fadeIn(tween(200, delayMillis = 40)) +
+              slideInHorizontally(spec) { it / 5 } +
+              scaleIn(tween(200), initialScale = 0.96f))
+              .togetherWith(
+                fadeOut(tween(130)) +
+                  slideOutHorizontally(tween(150)) { -it / 6 },
+              )
+          } else {
+            (fadeIn(tween(200, delayMillis = 40)) +
+              slideInHorizontally(spec) { -it / 5 } +
+              scaleIn(tween(200), initialScale = 0.96f))
+              .togetherWith(
+                fadeOut(tween(130)) +
+                  slideOutHorizontally(tween(150)) { it / 5 },
+              )
+          }.using(
+            SizeTransform(
+              clip = false,
+              sizeAnimationSpec = { _, _ ->
+                spring(
+                  dampingRatio = 0.84f,
+                  stiffness = Spring.StiffnessMediumLow,
+                )
+              },
+            ),
+          )
+        },
+        label = "power_reboot_step_morph",
+      ) { target ->
+        if (target == null) {
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
           ) {
-            Surface(
-              color = MaterialTheme.colorScheme.primaryContainer,
-              shape = CircleShape,
-              modifier = Modifier.size(40.dp),
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(12.dp),
+              modifier = Modifier.padding(bottom = 4.dp),
             ) {
-              Box(contentAlignment = Alignment.Center) {
-                Icon(
-                  imageVector = Icons.Rounded.PowerSettingsNew,
-                  contentDescription = null,
-                  tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                  modifier = Modifier.size(20.dp),
+              Surface(
+                color = MaterialTheme.colorScheme.primaryContainer,
+                shape = CircleShape,
+                modifier = Modifier.size(40.dp),
+              ) {
+                Box(contentAlignment = Alignment.Center) {
+                  Icon(
+                    imageVector = Icons.Rounded.PowerSettingsNew,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(20.dp),
+                  )
+                }
+              }
+              Column {
+                Text(
+                  text = "Power Options",
+                  style = MaterialTheme.typography.titleMedium,
+                  fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                  text = "Select reboot target",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
               }
             }
-            Column {
-              Text(
-                text = "Power Options",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-              )
-              Text(
-                text = "Select reboot target",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+
+            StaggeredRebootRow(delayMillis = 0) {
+              RebootVariantOptionRow(
+                title = RebootTarget.SYSTEM.buttonLabel,
+                subtitle = "Restart Android normally",
+                icon = Icons.Rounded.RestartAlt,
+                badgeBg = MaterialTheme.colorScheme.primaryContainer,
+                badgeFg = MaterialTheme.colorScheme.onPrimaryContainer,
+                testTag = "flasher_reboot_system_button",
+                onClick = { onSelectTarget(RebootTarget.SYSTEM) },
               )
             }
-          }
 
-          RebootVariantOptionRow(
-            title = RebootTarget.SYSTEM.buttonLabel,
-            subtitle = "Restart Android normally",
-            icon = Icons.Rounded.RestartAlt,
-            badgeBg = MaterialTheme.colorScheme.primaryContainer,
-            badgeFg = MaterialTheme.colorScheme.onPrimaryContainer,
-            testTag = "flasher_reboot_system_button",
-            onClick = { dismissWithAnimation { onSelectTarget(RebootTarget.SYSTEM) } },
-          )
+            StaggeredRebootRow(delayMillis = 35) {
+              RebootVariantOptionRow(
+                title = RebootTarget.RECOVERY.buttonLabel,
+                subtitle = "Boot into recovery mode",
+                icon = Icons.Rounded.Build,
+                badgeBg = MaterialTheme.colorScheme.secondaryContainer,
+                badgeFg = MaterialTheme.colorScheme.onSecondaryContainer,
+                testTag = "flasher_reboot_recovery_button",
+                onClick = { onSelectTarget(RebootTarget.RECOVERY) },
+              )
+            }
 
-          RebootVariantOptionRow(
-            title = RebootTarget.RECOVERY.buttonLabel,
-            subtitle = "Boot into recovery mode",
-            icon = Icons.Rounded.Build,
-            badgeBg = MaterialTheme.colorScheme.secondaryContainer,
-            badgeFg = MaterialTheme.colorScheme.onSecondaryContainer,
-            testTag = "flasher_reboot_recovery_button",
-            onClick = { dismissWithAnimation { onSelectTarget(RebootTarget.RECOVERY) } },
-          )
+            StaggeredRebootRow(delayMillis = 70) {
+              RebootVariantOptionRow(
+                title = RebootTarget.BOOTLOADER.buttonLabel,
+                subtitle = "Boot into fastboot / bootloader",
+                icon = Icons.Rounded.DeveloperMode,
+                badgeBg = MaterialTheme.colorScheme.tertiaryContainer,
+                badgeFg = MaterialTheme.colorScheme.onTertiaryContainer,
+                testTag = "flasher_reboot_bootloader_button",
+                onClick = { onSelectTarget(RebootTarget.BOOTLOADER) },
+              )
+            }
 
-          RebootVariantOptionRow(
-            title = RebootTarget.BOOTLOADER.buttonLabel,
-            subtitle = "Boot into fastboot / bootloader",
-            icon = Icons.Rounded.DeveloperMode,
-            badgeBg = MaterialTheme.colorScheme.tertiaryContainer,
-            badgeFg = MaterialTheme.colorScheme.onTertiaryContainer,
-            testTag = "flasher_reboot_bootloader_button",
-            onClick = { dismissWithAnimation { onSelectTarget(RebootTarget.BOOTLOADER) } },
-          )
-
-          Row(
-            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-            horizontalArrangement = Arrangement.End,
-          ) {
-            TextButton(
-              onClick = { dismissWithAnimation(onDismiss) },
-              modifier = Modifier.testTag("reboot_variants_cancel_button"),
+            Row(
+              modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+              horizontalArrangement = Arrangement.End,
             ) {
-              Text("Cancel")
+              TextButton(
+                onClick = onDismissOptions,
+                modifier = Modifier.testTag("reboot_variants_cancel_button"),
+              ) {
+                Text("Cancel")
+              }
+            }
+          }
+        } else {
+          val (icon, badgeBg, badgeFg) =
+            when (target) {
+              RebootTarget.SYSTEM ->
+                Triple(
+                  Icons.Rounded.RestartAlt,
+                  MaterialTheme.colorScheme.primaryContainer,
+                  MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+              RebootTarget.RECOVERY ->
+                Triple(
+                  Icons.Rounded.Build,
+                  MaterialTheme.colorScheme.secondaryContainer,
+                  MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+              RebootTarget.BOOTLOADER ->
+                Triple(
+                  Icons.Rounded.DeveloperMode,
+                  MaterialTheme.colorScheme.tertiaryContainer,
+                  MaterialTheme.colorScheme.onTertiaryContainer,
+                )
+            }
+
+          Column(
+            modifier = Modifier.fillMaxWidth().padding(22.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+              Surface(
+                color = badgeBg,
+                shape = CircleShape,
+                modifier = Modifier.size(44.dp),
+              ) {
+                Box(contentAlignment = Alignment.Center) {
+                  Icon(
+                    imageVector = icon,
+                    contentDescription = target.dialogTitle,
+                    tint = badgeFg,
+                    modifier = Modifier.size(22.dp),
+                  )
+                }
+              }
+              Text(
+                text = target.dialogTitle,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+              )
+            }
+
+            Text(
+              text = target.dialogBody,
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            Row(
+              modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+              horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+            ) {
+              TextButton(
+                onClick = onDismissConfirm,
+                modifier = Modifier.testTag("cancel_power_reboot_button"),
+              ) {
+                Text("Cancel")
+              }
+              Button(
+                onClick = onConfirmReboot,
+                shape = CircleShape,
+                modifier = Modifier.testTag("confirm_power_reboot_button"),
+              ) {
+                Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(target.buttonLabel)
+              }
             }
           }
         }
       }
     }
+  }
+}
+
+@Composable
+private fun AnimatedModalShell(
+  visible: Boolean,
+  onDismissRequest: () -> Unit,
+  onExitFinished: () -> Unit,
+  content: @Composable () -> Unit,
+) {
+  val transitionState = remember { MutableTransitionState(false) }
+
+  LaunchedEffect(visible) {
+    transitionState.targetState = visible
+    if (!visible) {
+      snapshotFlow { transitionState.isIdle && !transitionState.currentState }.first { it }
+      onExitFinished()
+    }
+  }
+
+  val scrimAlpha by
+    animateFloatAsState(
+      targetValue = if (visible) 0.46f else 0f,
+      animationSpec = tween(durationMillis = if (visible) 220 else 180),
+      label = "modal_scrim_alpha",
+    )
+
+  Dialog(
+    onDismissRequest = onDismissRequest,
+    properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+  ) {
+    val view = LocalView.current
+    SideEffect {
+      (view.parent as? DialogWindowProvider)?.window?.setDimAmount(0f)
+    }
+
+    Box(
+      modifier =
+        Modifier
+          .fillMaxSize()
+          .background(Color.Black.copy(alpha = scrimAlpha))
+          .clickable(
+            interactionSource = remember { MutableInteractionSource() },
+            indication = null,
+            onClick = onDismissRequest,
+          ),
+      contentAlignment = Alignment.Center,
+    ) {
+      AnimatedVisibility(
+        visibleState = transitionState,
+        enter =
+          fadeIn(animationSpec = tween(durationMillis = 220)) +
+            scaleIn(
+              initialScale = 0.85f,
+              animationSpec =
+                spring(
+                  dampingRatio = 0.72f,
+                  stiffness = Spring.StiffnessMediumLow,
+                ),
+            ) +
+            slideInVertically(
+              initialOffsetY = { it / 8 },
+              animationSpec =
+                spring(
+                  dampingRatio = 0.76f,
+                  stiffness = Spring.StiffnessMediumLow,
+                ),
+            ),
+        exit =
+          fadeOut(animationSpec = tween(durationMillis = 170)) +
+            scaleOut(targetScale = 0.87f, animationSpec = tween(durationMillis = 170)) +
+            slideOutVertically(
+              targetOffsetY = { it / 10 },
+              animationSpec = tween(durationMillis = 170),
+            ),
+      ) {
+        Box(
+          modifier =
+            Modifier.clickable(
+              interactionSource = remember { MutableInteractionSource() },
+              indication = null,
+              onClick = {},
+            ),
+        ) {
+          content()
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun StaggeredRebootRow(
+  delayMillis: Int,
+  content: @Composable () -> Unit,
+) {
+  var shown by remember { mutableStateOf(false) }
+  LaunchedEffect(Unit) {
+    if (delayMillis > 0) delay(delayMillis.toLong())
+    shown = true
+  }
+  AnimatedVisibility(
+    visible = shown,
+    enter =
+      fadeIn(tween(180)) +
+        slideInVertically(
+          initialOffsetY = { it / 4 },
+          animationSpec = spring(dampingRatio = 0.80f, stiffness = Spring.StiffnessMediumLow),
+        ),
+  ) {
+    content()
   }
 }
 
@@ -861,11 +1068,29 @@ private fun RebootVariantOptionRow(
   testTag: String,
   onClick: () -> Unit,
 ) {
+  val interactionSource = remember { MutableInteractionSource() }
+  val isPressed by interactionSource.collectIsPressedAsState()
+  val scale by
+    animateFloatAsState(
+      targetValue = if (isPressed) 0.97f else 1f,
+      animationSpec = spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMedium),
+      label = "reboot_option_press",
+    )
+
   Surface(
     onClick = onClick,
+    interactionSource = interactionSource,
     color = MaterialTheme.colorScheme.surfaceContainer,
     shape = RoundedCornerShape(18.dp),
-    modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp).testTag(testTag),
+    modifier =
+      Modifier
+        .fillMaxWidth()
+        .heightIn(min = 60.dp)
+        .graphicsLayer {
+          scaleX = scale
+          scaleY = scale
+        }
+        .testTag(testTag),
   ) {
     Row(
       modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),

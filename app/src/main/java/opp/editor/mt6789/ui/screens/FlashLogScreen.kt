@@ -3,12 +3,26 @@ package opp.editor.mt6789.ui.screens
 import androidx.activity.BackEventCompat
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,16 +44,19 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeveloperBoard
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FlashOn
+import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.RestartAlt
-import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.Button
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.CircularProgressIndicator
@@ -57,7 +74,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -69,23 +85,42 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import opp.editor.mt6789.data.FlashExecutionResult
+import opp.editor.mt6789.model.FlashPartition
 import opp.editor.mt6789.model.FlashProgress
-import opp.editor.mt6789.ui.theme.AppMonoFont
+import opp.editor.mt6789.model.FlashSlotTarget
+
+private enum class TimelineStepStatus {
+  PENDING,
+  ACTIVE,
+  DONE,
+  FAILED,
+}
+
+private data class TimelineStepItem(
+  val title: String,
+  val subtitle: String,
+  val icon: ImageVector,
+  val status: TimelineStepStatus,
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FlashLogScreen(
+  partition: FlashPartition = FlashPartition.MCUPM,
+  slotTarget: FlashSlotTarget = FlashSlotTarget.ACTIVE_ONLY,
+  sourceName: String? = null,
+  backupEnabled: Boolean = true,
   logs: List<String>,
   isFlashing: Boolean,
   flashProgress: FlashProgress?,
@@ -97,7 +132,6 @@ fun FlashLogScreen(
 ) {
   val scope = rememberCoroutineScope()
   val scrollState = rememberScrollState()
-  val clipboardManager = LocalClipboardManager.current
 
   var backProgress by remember { mutableFloatStateOf(0f) }
   var backSwipeEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
@@ -126,29 +160,165 @@ fun FlashLogScreen(
     }
   }
 
-  LaunchedEffect(logs.size, flashProgress?.stage, flashProgress?.detail) {
-    scrollState.animateScrollTo(scrollState.maxValue)
-  }
-
   val isSuccess = !isFlashing && lastFlashResult?.success == true
   val isFailed = !isFlashing && lastFlashResult != null && !lastFlashResult.success
 
+  val stageText = flashProgress?.stage.orEmpty()
+  val hasStartedChecking =
+    logs.any { it.contains("Checking ") } ||
+      stageText.startsWith("Checking") ||
+      stageText.startsWith("Backing up") ||
+      stageText.startsWith("Flashing") ||
+      stageText.startsWith("Restoring")
+  val hasStartedBackup =
+    logs.any { it.contains("Backing up") } || stageText.startsWith("Backing up")
+  val hasFinishedBackup =
+    logs.any { it.contains("Backup saved:") || it.contains("- Flashing ") } ||
+      stageText.startsWith("Flashing") ||
+      stageText.startsWith("Restoring")
+  val hasStartedWrite =
+    logs.any { it.contains("- Flashing ") } ||
+      stageText.startsWith("Flashing") ||
+      stageText.startsWith("Restoring")
+  val hasFinishedWrite =
+    isSuccess || logs.any { it.contains("Flashed ") && it.contains("successfully") }
+
+  val timelineSteps =
+    remember(
+      partition,
+      slotTarget,
+      backupEnabled,
+      isFlashing,
+      isSuccess,
+      isFailed,
+      flashProgress,
+      hasStartedChecking,
+      hasStartedBackup,
+      hasFinishedBackup,
+      hasStartedWrite,
+      hasFinishedWrite,
+    ) {
+      val list = mutableListOf<TimelineStepItem>()
+
+      val verifyStatus =
+        when {
+          isSuccess || hasStartedBackup || hasStartedWrite || hasFinishedWrite -> TimelineStepStatus.DONE
+          isFailed && !hasStartedBackup && !hasStartedWrite -> TimelineStepStatus.FAILED
+          isFlashing -> TimelineStepStatus.ACTIVE
+          else -> TimelineStepStatus.PENDING
+        }
+      list +=
+        TimelineStepItem(
+          title = "Verify Image & Partition",
+          subtitle =
+            if (verifyStatus == TimelineStepStatus.ACTIVE && flashProgress != null && !hasStartedBackup && !hasStartedWrite) {
+              flashProgress.detail.ifBlank { "Checking ${partition.partitionName} block path" }
+            } else {
+              "Validate ${partition.partitionName} & slot layout"
+            },
+          icon = Icons.Rounded.Shield,
+          status = verifyStatus,
+        )
+
+      if (backupEnabled) {
+        val backupStatus =
+          when {
+            isSuccess || hasFinishedBackup -> TimelineStepStatus.DONE
+            isFailed && hasStartedBackup && !hasStartedWrite -> TimelineStepStatus.FAILED
+            hasStartedBackup && isFlashing -> TimelineStepStatus.ACTIVE
+            else -> TimelineStepStatus.PENDING
+          }
+        list +=
+          TimelineStepItem(
+            title = "Backup Partition",
+            subtitle =
+              if (backupStatus == TimelineStepStatus.ACTIVE && flashProgress != null && stageText.startsWith("Backing up")) {
+                flashProgress.detail
+              } else if (backupStatus == TimelineStepStatus.DONE) {
+                "Saved to OPP_Editor_Backup"
+              } else {
+                "Create restore copy before flashing"
+              },
+            icon = Icons.Rounded.Backup,
+            status = backupStatus,
+          )
+      }
+
+      val writeStatus =
+        when {
+          isSuccess || hasFinishedWrite -> TimelineStepStatus.DONE
+          isFailed && hasStartedWrite -> TimelineStepStatus.FAILED
+          hasStartedWrite && isFlashing -> TimelineStepStatus.ACTIVE
+          else -> TimelineStepStatus.PENDING
+        }
+      list +=
+        TimelineStepItem(
+          title = "Write ${partition.partitionName} Image",
+          subtitle =
+            if (writeStatus == TimelineStepStatus.ACTIVE && flashProgress != null &&
+              (stageText.startsWith("Flashing") || stageText.startsWith("Restoring"))
+            ) {
+              flashProgress.detail
+            } else if (writeStatus == TimelineStepStatus.DONE) {
+              val slots = lastFlashResult?.flashedSlots?.joinToString(", ") ?: slotTarget.label
+              "Flashed cleanly to $slots"
+            } else {
+              "Target: ${slotTarget.label}"
+            },
+          icon = Icons.Rounded.FlashOn,
+          status = writeStatus,
+        )
+
+      val finalizeStatus =
+        when {
+          isSuccess -> TimelineStepStatus.DONE
+          isFailed && hasFinishedWrite -> TimelineStepStatus.FAILED
+          else -> TimelineStepStatus.PENDING
+        }
+      list +=
+        TimelineStepItem(
+          title = "Sync & Complete",
+          subtitle =
+            if (isSuccess) {
+              "Buffers flushed; ready to reboot"
+            } else {
+              "Flush partition buffers cleanly"
+            },
+          icon = Icons.Rounded.Verified,
+          status = finalizeStatus,
+        )
+
+      list
+    }
+
+  val animatedFraction by
+    animateFloatAsState(
+      targetValue =
+        when {
+          isSuccess -> 1f
+          flashProgress?.fraction != null -> flashProgress.fraction
+          else -> 0f
+        },
+      animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+      label = "flash_progress_fraction",
+    )
+
   val statusHeadline =
     when {
-      isFlashing -> "Flashing Partition"
+      isFlashing -> flashProgress?.stage?.ifBlank { "Preparing..." } ?: "Preparing..."
       isSuccess -> "Flash Complete"
-      isFailed -> "Flash Failed"
+      isFailed -> lastFlashResult?.errorTitle ?: "Flash Failed"
       else -> "Partition Flasher"
     }
 
   val statusDetail =
     when {
-      isFlashing -> flashProgress?.stage ?: "Preparing root partition access..."
+      isFlashing -> flashProgress?.detail?.ifBlank { "Working on ${partition.partitionName}" } ?: "Working on ${partition.partitionName}"
       isSuccess -> {
         val slots = lastFlashResult.flashedSlots.joinToString(", ")
-        "${lastFlashResult.partition.partitionName} written to $slots"
+        "${lastFlashResult.partition.partitionName} flashed to $slots"
       }
-      isFailed -> lastFlashResult?.errorTitle ?: "Unable to complete flash operation"
+      isFailed -> lastFlashResult?.errorDetail ?: "Unable to complete flash operation."
       else -> "Ready"
     }
 
@@ -194,26 +364,6 @@ fun FlashLogScreen(
             )
           }
         },
-        actions = {
-          if (logs.isNotEmpty()) {
-            IconButton(
-              onClick = {
-                val fullLog = logs.joinToString("\n")
-                clipboardManager.setText(AnnotatedString(fullLog))
-                scope.launch {
-                  snackbarHostState.showSnackbar("Log copied to clipboard")
-                }
-              },
-              modifier = Modifier.testTag("flash_log_copy_button"),
-            ) {
-              Icon(
-                imageVector = Icons.Rounded.ContentCopy,
-                contentDescription = "Copy log",
-                modifier = Modifier.size(20.dp),
-              )
-            }
-          }
-        },
         windowInsets =
           WindowInsets.safeDrawing.only(
             WindowInsetsSides.Top + WindowInsetsSides.Horizontal,
@@ -232,215 +382,145 @@ fun FlashLogScreen(
       Column(
         modifier =
           Modifier
-            .widthIn(max = 720.dp)
+            .widthIn(max = 640.dp)
             .fillMaxSize()
             .padding(horizontal = 16.dp)
             .navigationBarsPadding(),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
       ) {
-        // Pure Material You status summary card
-        Surface(
-          color =
-            when {
-              isSuccess -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-              isFailed -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
-              else -> MaterialTheme.colorScheme.surfaceContainerHigh
-            },
-          shape = MaterialTheme.shapes.medium,
-          modifier = Modifier.fillMaxWidth(),
+        Column(
+          modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(scrollState),
+          verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-          Column(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+          // Hero animated progress & status centerpiece
+          Surface(
+            color =
+              when {
+                isSuccess -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
+                isFailed -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f)
+                else -> MaterialTheme.colorScheme.surfaceContainerHigh
+              },
+            shape = RoundedCornerShape(28.dp),
+            modifier = Modifier.fillMaxWidth().testTag("flash_log_console"),
           ) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(14.dp),
+            Column(
+              modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 22.dp),
+              horizontalAlignment = Alignment.CenterHorizontally,
+              verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-              Surface(
-                color =
-                  when {
-                    isFailed -> MaterialTheme.colorScheme.errorContainer
-                    else -> MaterialTheme.colorScheme.primaryContainer
-                  },
-                shape = CircleShape,
-                modifier = Modifier.size(46.dp),
-              ) {
-                Box(contentAlignment = Alignment.Center) {
-                  when {
-                    isFlashing ->
-                      CircularProgressIndicator(
-                        modifier = Modifier.size(24.dp),
-                        strokeWidth = 2.6.dp,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                      )
-                    isSuccess ->
-                      Icon(
-                        imageVector = Icons.Rounded.CheckCircle,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(24.dp),
-                      )
-                    isFailed ->
-                      Icon(
-                        imageVector = Icons.Rounded.ErrorOutline,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onErrorContainer,
-                        modifier = Modifier.size(24.dp),
-                      )
-                    else ->
-                      Icon(
-                        imageVector = Icons.Rounded.FlashOn,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(24.dp),
-                      )
-                  }
-                }
-              }
+              FlashHeroProgressEmblem(
+                partition = partition,
+                isFlashing = isFlashing,
+                isSuccess = isSuccess,
+                isFailed = isFailed,
+                determinateFraction = if (flashProgress?.fraction != null) animatedFraction else null,
+              )
 
               Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
               ) {
-                Text(
-                  text = statusHeadline,
-                  style = MaterialTheme.typography.titleMedium,
-                  fontWeight = FontWeight.SemiBold,
-                  color =
-                    when {
-                      isFailed -> MaterialTheme.colorScheme.onErrorContainer
-                      isSuccess -> MaterialTheme.colorScheme.onPrimaryContainer
-                      else -> MaterialTheme.colorScheme.onSurface
-                    },
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                )
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  Text(
+                    text = statusHeadline,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color =
+                      when {
+                        isFailed -> MaterialTheme.colorScheme.onErrorContainer
+                        isSuccess -> MaterialTheme.colorScheme.onPrimaryContainer
+                        else -> MaterialTheme.colorScheme.onSurface
+                      },
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                  if (isFlashing && flashProgress?.fraction != null) {
+                    Surface(
+                      color = MaterialTheme.colorScheme.primaryContainer,
+                      shape = CircleShape,
+                    ) {
+                      Text(
+                        text = "${(animatedFraction * 100f).roundToInt()}%",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                      )
+                    }
+                  }
+                }
+
                 Text(
                   text = statusDetail,
-                  style = MaterialTheme.typography.bodySmall,
+                  style = MaterialTheme.typography.bodyMedium,
                   color =
                     when {
-                      isFailed -> MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f)
-                      isSuccess -> MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                      isFailed -> MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.9f)
+                      isSuccess -> MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.88f)
                       else -> MaterialTheme.colorScheme.onSurfaceVariant
                     },
-                  maxLines = 2,
-                  overflow = TextOverflow.Ellipsis,
+                  textAlign = TextAlign.Center,
                 )
               }
-            }
 
-            if (isFlashing) {
-              val frac = flashProgress?.fraction
-              if (frac != null) {
-                LinearProgressIndicator(
-                  progress = { frac },
-                  strokeCap = StrokeCap.Round,
-                  modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
-                )
-              } else {
-                LinearProgressIndicator(
-                  strokeCap = StrokeCap.Round,
-                  modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
-                )
+              if (isFlashing) {
+                if (flashProgress?.fraction != null) {
+                  LinearProgressIndicator(
+                    progress = { animatedFraction },
+                    strokeCap = StrokeCap.Round,
+                    modifier = Modifier.fillMaxWidth().height(8.dp).clip(CircleShape),
+                  )
+                } else {
+                  LinearProgressIndicator(
+                    strokeCap = StrokeCap.Round,
+                    modifier = Modifier.fillMaxWidth().height(8.dp).clip(CircleShape),
+                  )
+                }
               }
             }
           }
-        }
 
-        // Clean Material You tonal terminal log card
-        Surface(
-          color = MaterialTheme.colorScheme.surfaceContainerLow,
-          shape = MaterialTheme.shapes.medium,
-          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)),
-          modifier = Modifier.weight(1f).fillMaxWidth(),
-        ) {
-          Column(modifier = Modifier.fillMaxSize()) {
-            Row(
-              modifier =
-                Modifier
-                  .fillMaxWidth()
-                  .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
+          // Clean target info summary chips
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            SummaryInfoChip(
+              label = "Partition",
+              value = partition.partitionName,
+              modifier = Modifier.weight(1f),
+            )
+            SummaryInfoChip(
+              label = "Target",
+              value = if (slotTarget == FlashSlotTarget.BOTH_SLOTS) "Slots A & B" else "Active Slot",
+              modifier = Modifier.weight(1f),
+            )
+            SummaryInfoChip(
+              label = "Source",
+              value = sourceName?.substringBefore(" (") ?: "${partition.partitionName}.img",
+              modifier = Modifier.weight(1.25f),
+            )
+          }
+
+          // Clean step-by-step progress timeline card
+          Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            shape = RoundedCornerShape(24.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Column(
+              modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 16.dp),
             ) {
-              Icon(
-                imageVector = Icons.Rounded.Terminal,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(16.dp),
-              )
-              Text(
-                text = "Output Log",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
-
-            SelectionContainer(
-              modifier = Modifier.weight(1f).fillMaxWidth(),
-            ) {
-              Column(
-                modifier =
-                  Modifier
-                    .fillMaxSize()
-                    .verticalScroll(scrollState)
-                    .padding(start = 16.dp, end = 16.dp, bottom = 14.dp)
-                    .testTag("flash_log_console"),
-              ) {
-                logs.forEach { line ->
-                  val trimmed = line.trimStart()
-                  val (lineColor, weight) =
-                    when {
-                      trimmed.startsWith("ERROR:") || trimmed.startsWith("Flash Failed") ->
-                        MaterialTheme.colorScheme.error to FontWeight.Bold
-                      line == "- Done!" ||
-                        trimmed.startsWith("Backup saved:") ||
-                        trimmed.endsWith("successfully") ->
-                        MaterialTheme.colorScheme.primary to FontWeight.SemiBold
-                      trimmed.startsWith("- ") ||
-                        trimmed.startsWith("Partition :") ||
-                        trimmed.startsWith("Slot      :") ||
-                        trimmed.startsWith("Source    :") ||
-                        trimmed.startsWith("Backup    :") ->
-                        MaterialTheme.colorScheme.secondary to FontWeight.Medium
-                      trimmed.startsWith("Hint:") || trimmed.startsWith("WARNING:") ->
-                        MaterialTheme.colorScheme.tertiary to FontWeight.Medium
-                      trimmed.startsWith("====") || trimmed.startsWith("****") ->
-                        MaterialTheme.colorScheme.outline to FontWeight.Normal
-                      else ->
-                        MaterialTheme.colorScheme.onSurface to FontWeight.Normal
-                    }
-                  Text(
-                    text = line,
-                    style =
-                      MaterialTheme.typography.bodySmall.copy(
-                        fontFamily = AppMonoFont,
-                        fontSize = 12.5.sp,
-                        lineHeight = 19.sp,
-                        fontWeight = weight,
-                      ),
-                    color = lineColor,
-                    modifier = Modifier.fillMaxWidth(),
-                  )
-                }
-
-                if (isFlashing && flashProgress != null) {
-                  Text(
-                    text = "> ${flashProgress.stage} (${flashProgress.detail})",
-                    style =
-                      MaterialTheme.typography.bodySmall.copy(
-                        fontFamily = AppMonoFont,
-                        fontSize = 12.5.sp,
-                        lineHeight = 19.sp,
-                        fontWeight = FontWeight.Medium,
-                      ),
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-                  )
-                }
+              timelineSteps.forEachIndexed { index, step ->
+                FlashTimelineRow(
+                  step = step,
+                  showConnectorBelow = index < timelineSteps.lastIndex,
+                )
               }
             }
           }
@@ -449,7 +529,7 @@ fun FlashLogScreen(
         // Bottom Material You pill action bar
         AnimatedVisibility(
           visible = !isFlashing,
-          enter = fadeIn(tween(durationMillis = 180)),
+          enter = fadeIn(tween(durationMillis = 220)) + scaleIn(tween(durationMillis = 220), initialScale = 0.95f),
           exit = fadeOut(tween(durationMillis = 120)),
         ) {
           Row(
@@ -493,18 +573,313 @@ fun FlashLogScreen(
         }
 
         if (isFlashing) {
-          Box(
+          Surface(
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            shape = CircleShape,
             modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
-            contentAlignment = Alignment.Center,
           ) {
-            Text(
-              text = "Do not turn off your device while flashing",
-              style = MaterialTheme.typography.labelMedium,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Box(
+              modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp, horizontal = 16.dp),
+              contentAlignment = Alignment.Center,
+            ) {
+              Text(
+                text = "Keep device powered on until flashing finishes",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+              )
+            }
           }
         }
       }
+    }
+  }
+}
+
+@Composable
+private fun FlashHeroProgressEmblem(
+  partition: FlashPartition,
+  isFlashing: Boolean,
+  isSuccess: Boolean,
+  isFailed: Boolean,
+  determinateFraction: Float?,
+) {
+  val infiniteTransition = rememberInfiniteTransition(label = "flash_halo_pulse")
+  val haloScale by
+    infiniteTransition.animateFloat(
+      initialValue = 0.94f,
+      targetValue = 1.07f,
+      animationSpec =
+        infiniteRepeatable(
+          animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
+          repeatMode = RepeatMode.Reverse,
+        ),
+      label = "halo_scale",
+    )
+
+  val containerColor by
+    animateColorAsState(
+      targetValue =
+        when {
+          isFailed -> MaterialTheme.colorScheme.errorContainer
+          else -> MaterialTheme.colorScheme.primaryContainer
+        },
+      animationSpec = tween(250),
+      label = "emblem_container_color",
+    )
+  val iconTint by
+    animateColorAsState(
+      targetValue =
+        when {
+          isFailed -> MaterialTheme.colorScheme.onErrorContainer
+          else -> MaterialTheme.colorScheme.onPrimaryContainer
+        },
+      animationSpec = tween(250),
+      label = "emblem_icon_tint",
+    )
+
+  Box(
+    modifier = Modifier.size(104.dp),
+    contentAlignment = Alignment.Center,
+  ) {
+    if (isFlashing) {
+      Surface(
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.38f),
+        shape = CircleShape,
+        modifier =
+          Modifier
+            .size(98.dp)
+            .graphicsLayer {
+              scaleX = haloScale
+              scaleY = haloScale
+            },
+      ) {}
+    }
+
+    if (isFlashing) {
+      if (determinateFraction != null) {
+        CircularProgressIndicator(
+          progress = { determinateFraction },
+          strokeWidth = 5.dp,
+          strokeCap = StrokeCap.Round,
+          color = MaterialTheme.colorScheme.primary,
+          trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+          modifier = Modifier.size(92.dp),
+        )
+      } else {
+        CircularProgressIndicator(
+          strokeWidth = 5.dp,
+          strokeCap = StrokeCap.Round,
+          color = MaterialTheme.colorScheme.primary,
+          trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+          modifier = Modifier.size(92.dp),
+        )
+      }
+    }
+
+    Surface(
+      color = containerColor,
+      shape = CircleShape,
+      modifier = Modifier.size(72.dp),
+    ) {
+      Box(contentAlignment = Alignment.Center) {
+        val stateKey =
+          when {
+            isSuccess -> 1
+            isFailed -> 2
+            else -> 0
+          }
+        AnimatedContent(
+          targetState = stateKey,
+          transitionSpec = {
+            (fadeIn(tween(220)) + scaleIn(spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium), initialScale = 0.7f))
+              .togetherWith(fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 0.8f))
+          },
+          label = "flash_emblem_icon",
+        ) { target ->
+          val icon =
+            when (target) {
+              1 -> Icons.Rounded.CheckCircle
+              2 -> Icons.Rounded.ErrorOutline
+              else ->
+                if (partition == FlashPartition.MCUPM) {
+                  Icons.Rounded.Memory
+                } else {
+                  Icons.Rounded.DeveloperBoard
+                }
+            }
+          Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = iconTint,
+            modifier = Modifier.size(34.dp),
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun SummaryInfoChip(
+  label: String,
+  value: String,
+  modifier: Modifier = Modifier,
+) {
+  Surface(
+    color = MaterialTheme.colorScheme.surfaceContainer,
+    shape = RoundedCornerShape(16.dp),
+    modifier = modifier,
+  ) {
+    Column(
+      modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+      verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+      Text(
+        text = label,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+      )
+      Text(
+        text = value,
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurface,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+      )
+    }
+  }
+}
+
+@Composable
+private fun FlashTimelineRow(
+  step: TimelineStepItem,
+  showConnectorBelow: Boolean,
+) {
+  val dotBg by
+    animateColorAsState(
+      targetValue =
+        when (step.status) {
+          TimelineStepStatus.DONE -> MaterialTheme.colorScheme.primary
+          TimelineStepStatus.ACTIVE -> MaterialTheme.colorScheme.primaryContainer
+          TimelineStepStatus.FAILED -> MaterialTheme.colorScheme.errorContainer
+          TimelineStepStatus.PENDING -> MaterialTheme.colorScheme.surfaceContainerHighest
+        },
+      animationSpec = tween(220),
+      label = "timeline_dot_bg",
+    )
+
+  val dotFg by
+    animateColorAsState(
+      targetValue =
+        when (step.status) {
+          TimelineStepStatus.DONE -> MaterialTheme.colorScheme.onPrimary
+          TimelineStepStatus.ACTIVE -> MaterialTheme.colorScheme.onPrimaryContainer
+          TimelineStepStatus.FAILED -> MaterialTheme.colorScheme.onErrorContainer
+          TimelineStepStatus.PENDING -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+        },
+      animationSpec = tween(220),
+      label = "timeline_dot_fg",
+    )
+
+  val connectorColor by
+    animateColorAsState(
+      targetValue =
+        if (step.status == TimelineStepStatus.DONE) {
+          MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+        } else {
+          MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+        },
+      animationSpec = tween(240),
+      label = "timeline_connector_color",
+    )
+
+  Row(
+    modifier = Modifier.fillMaxWidth(),
+    horizontalArrangement = Arrangement.spacedBy(14.dp),
+  ) {
+    Column(
+      horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+      Surface(
+        color = dotBg,
+        shape = CircleShape,
+        modifier = Modifier.size(34.dp),
+      ) {
+        Box(contentAlignment = Alignment.Center) {
+          when (step.status) {
+            TimelineStepStatus.ACTIVE ->
+              CircularProgressIndicator(
+                modifier = Modifier.size(18.dp),
+                strokeWidth = 2.2.dp,
+                color = dotFg,
+              )
+            TimelineStepStatus.DONE ->
+              Icon(
+                imageVector = Icons.Rounded.CheckCircle,
+                contentDescription = null,
+                tint = dotFg,
+                modifier = Modifier.size(19.dp),
+              )
+            TimelineStepStatus.FAILED ->
+              Icon(
+                imageVector = Icons.Rounded.ErrorOutline,
+                contentDescription = null,
+                tint = dotFg,
+                modifier = Modifier.size(19.dp),
+              )
+            TimelineStepStatus.PENDING ->
+              Icon(
+                imageVector = step.icon,
+                contentDescription = null,
+                tint = dotFg,
+                modifier = Modifier.size(17.dp),
+              )
+          }
+        }
+      }
+      if (showConnectorBelow) {
+        Box(
+          modifier =
+            Modifier
+              .width(2.dp)
+              .height(22.dp)
+              .padding(vertical = 3.dp)
+              .clip(CircleShape)
+              .background(connectorColor),
+        )
+      }
+    }
+
+    Column(
+      modifier = Modifier.weight(1f).padding(top = 2.dp, bottom = if (showConnectorBelow) 12.dp else 0.dp),
+      verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+      Text(
+        text = step.title,
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = if (step.status == TimelineStepStatus.ACTIVE || step.status == TimelineStepStatus.DONE) FontWeight.SemiBold else FontWeight.Medium,
+        color =
+          when (step.status) {
+            TimelineStepStatus.FAILED -> MaterialTheme.colorScheme.error
+            TimelineStepStatus.PENDING -> MaterialTheme.colorScheme.onSurfaceVariant
+            else -> MaterialTheme.colorScheme.onSurface
+          },
+      )
+      Text(
+        text = step.subtitle,
+        style = MaterialTheme.typography.bodySmall,
+        color =
+          if (step.status == TimelineStepStatus.ACTIVE) {
+            MaterialTheme.colorScheme.primary
+          } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+          },
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+      )
     }
   }
 }

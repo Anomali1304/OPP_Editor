@@ -1,6 +1,8 @@
 package opp.editor.mt6789.util
 
 import java.util.Locale
+import opp.editor.mt6789.model.CpuCluster
+import opp.editor.mt6789.model.OppDocument
 
 object Formatters {
 
@@ -106,6 +108,38 @@ object Formatters {
       if (base.endsWith("_mod")) trimmed else "${base}_mod.$ext"
     } else {
       if (trimmed.endsWith("_mod")) trimmed else "${trimmed}_mod"
+    }
+  }
+
+  fun buildFreqExportFilename(document: OppDocument): String {
+    val ext =
+      document.fileName
+        .trim()
+        .substringAfterLast('.', "")
+        .takeIf { it.isNotEmpty() && !it.contains('/') }
+    return when (document) {
+      is OppDocument.CpuMcupmDocument -> {
+        val littleMax =
+          document.tables.firstOrNull { it.cluster == CpuCluster.LITTLE_CPU }
+            ?.entries?.maxOfOrNull { it.freqMhz } ?: 0
+        val bigMax =
+          document.tables.firstOrNull { it.cluster == CpuCluster.BIG_CPU }
+            ?.entries?.maxOfOrNull { it.freqMhz } ?: 0
+        val busMax =
+          document.tables.firstOrNull { it.cluster == CpuCluster.BUS }
+            ?.entries?.maxOfOrNull { it.freqMhz } ?: 0
+        val effectiveExt = ext ?: "img"
+        "L${littleMax}_B${bigMax}_BUS${busMax}.$effectiveExt"
+      }
+      is OppDocument.GpuFreqDocument -> {
+        val topEntry = document.entries.maxByOrNull { it.freqKhz }
+        val gpuMaxKhz = topEntry?.freqKhz ?: 0L
+        val gpuVolt10uV = topEntry?.volt ?: 0L
+        val gpuMaxStr = formatMhzValueFromKhz(gpuMaxKhz)
+        val gpuVoltStr = formatMvValue(gpuVolt10uV)
+        val effectiveExt = ext ?: "ko"
+        "GPU${gpuMaxStr}_${gpuVoltStr}mV.$effectiveExt"
+      }
     }
   }
 }

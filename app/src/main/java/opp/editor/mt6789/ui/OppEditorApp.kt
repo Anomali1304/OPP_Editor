@@ -14,7 +14,9 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -23,9 +25,8 @@ import opp.editor.mt6789.model.TargetFileType
 import opp.editor.mt6789.ui.components.ErrorAlertDialog
 import opp.editor.mt6789.ui.components.ExportWarningDialog
 import opp.editor.mt6789.ui.components.FlashConfirmDialog
-import opp.editor.mt6789.ui.components.PowerRebootConfirmDialog
+import opp.editor.mt6789.ui.components.PowerRebootHostDialog
 import opp.editor.mt6789.ui.components.RebootAfterFlashDialog
-import opp.editor.mt6789.ui.components.RebootVariantsDialog
 import opp.editor.mt6789.ui.components.ResetConfirmDialog
 import opp.editor.mt6789.ui.components.SplashIconMetrics
 import opp.editor.mt6789.ui.screens.FlashLogScreen
@@ -124,6 +125,10 @@ fun OppEditorApp(
             slideOutHorizontally(tween(durationMillis = 200)) { it / 6 },
       ) {
         FlashLogScreen(
+          partition = uiState.flashPartition,
+          slotTarget = uiState.flashSlotTarget,
+          sourceName = uiState.activeFlashSourceName,
+          backupEnabled = uiState.pendingFlashWithBackup,
           logs = uiState.liveFlashLogs,
           isFlashing = uiState.isFlashing,
           flashProgress = uiState.flashProgress,
@@ -171,26 +176,38 @@ fun OppEditorApp(
     }
 
     val lastFlashResult = uiState.lastFlashResult
-    if (uiState.showRebootAfterFlashDialog && lastFlashResult != null) {
+    var keepRebootAfterFlashMounted by remember { mutableStateOf(false) }
+    LaunchedEffect(uiState.showRebootAfterFlashDialog, lastFlashResult) {
+      if (uiState.showRebootAfterFlashDialog && lastFlashResult != null) {
+        keepRebootAfterFlashMounted = true
+      }
+    }
+    if (keepRebootAfterFlashMounted && lastFlashResult != null) {
       RebootAfterFlashDialog(
+        visible = uiState.showRebootAfterFlashDialog,
         result = lastFlashResult,
         onRebootNow = viewModel::rebootDeviceNow,
         onLater = viewModel::dismissRebootAfterFlashDialog,
+        onExitFinished = { keepRebootAfterFlashMounted = false },
       )
     }
 
-    if (uiState.showRebootVariantsDialog) {
-      RebootVariantsDialog(
+    val isPowerFlowOpen = uiState.showRebootVariantsDialog || uiState.pendingPowerRebootTarget != null
+    var keepPowerHostMounted by remember { mutableStateOf(false) }
+    LaunchedEffect(isPowerFlowOpen) {
+      if (isPowerFlowOpen) {
+        keepPowerHostMounted = true
+      }
+    }
+    if (keepPowerHostMounted) {
+      PowerRebootHostDialog(
+        showOptions = uiState.showRebootVariantsDialog,
+        pendingTarget = uiState.pendingPowerRebootTarget,
         onSelectTarget = viewModel::requestPowerReboot,
-        onDismiss = viewModel::dismissPowerOptions,
-      )
-    }
-
-    uiState.pendingPowerRebootTarget?.let { rebootTarget ->
-      PowerRebootConfirmDialog(
-        target = rebootTarget,
-        onConfirm = viewModel::confirmPowerReboot,
-        onDismiss = viewModel::dismissPowerRebootDialog,
+        onConfirmReboot = viewModel::confirmPowerReboot,
+        onDismissConfirm = viewModel::dismissPowerRebootDialog,
+        onDismissOptions = viewModel::dismissPowerOptions,
+        onExitFinished = { keepPowerHostMounted = false },
       )
     }
 

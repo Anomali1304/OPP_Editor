@@ -17,7 +17,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -25,16 +24,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import opp.editor.mt6789.R
@@ -51,37 +47,35 @@ data class SplashIconMetrics(
 @Composable
 fun HomeTabContent(
   splashIconMetrics: SplashIconMetrics = SplashIconMetrics(),
+  pagerCenterInWindow: Offset? = null,
   splashExited: Boolean = true,
   onSplashFrameReady: () -> Unit = {},
 ) {
   val density = LocalDensity.current
-  val defaultCirclePx = with(density) { 135.dp.roundToPx() }
+  val defaultCirclePx = with(density) { 180.dp.roundToPx() }
   val circleSizePx =
     if (splashIconMetrics.circleSizePx > 0) splashIconMetrics.circleSizePx else defaultCirclePx
   val circleSizeDp = with(density) { circleSizePx.toDp() }
-  // Exact ic_splash_logo.xml glyph-to-circle ratio (86.4 / 135 = 0.64 -> 1.152x of circle)
+  // Exact ic_splash_logo.xml glyph-to-circle ratio (115.2 / 180 = 0.64 -> 1.152x of circle)
   val vectorSizeDp = circleSizeDp * 1.152f
-  val titleGapPx = with(density) { 20.dp.roundToPx() }
+  val titleGapPx = with(density) { 24.dp.roundToPx() }
 
-  var homeOriginInWindow by remember { mutableStateOf<Offset?>(null) }
-  var homeSizePx by remember { mutableStateOf(IntSize.Zero) }
   var titleHeightPx by remember { mutableIntStateOf(0) }
 
+  // Compute offset against the stationary HorizontalPager container center so swiping pages
+  // never drags Home's logo onto neighboring CPU/GPU/Flasher pages.
   val centerOffsetX: Int
   val centerOffsetY: Int
-  val origin = homeOriginInWindow
-  if (splashIconMetrics.hasMeasuredIcon && origin != null && homeSizePx.width > 0 && homeSizePx.height > 0) {
-    val homeCenterX = origin.x + (homeSizePx.width / 2f)
-    val homeCenterY = origin.y + (homeSizePx.height / 2f)
-    centerOffsetX = (splashIconMetrics.centerInWindowX - homeCenterX).roundToInt()
-    centerOffsetY = (splashIconMetrics.centerInWindowY - homeCenterY).roundToInt()
+  if (splashIconMetrics.hasMeasuredIcon && pagerCenterInWindow != null) {
+    centerOffsetX = (splashIconMetrics.centerInWindowX - pagerCenterInWindow.x).roundToInt()
+    centerOffsetY = (splashIconMetrics.centerInWindowY - pagerCenterInWindow.y).roundToInt()
   } else {
     centerOffsetX = 0
     centerOffsetY = 0
   }
 
-  LaunchedEffect(splashIconMetrics, homeOriginInWindow, homeSizePx) {
-    if (splashIconMetrics.hasMeasuredIcon && homeOriginInWindow != null && homeSizePx.width > 0) {
+  LaunchedEffect(splashIconMetrics, pagerCenterInWindow) {
+    if (splashIconMetrics.hasMeasuredIcon && pagerCenterInWindow != null) {
       withFrameNanos { }
       withFrameNanos { }
       onSplashFrameReady()
@@ -100,10 +94,6 @@ fun HomeTabContent(
     modifier =
       Modifier
         .fillMaxSize()
-        .onGloballyPositioned { coords ->
-          homeOriginInWindow = coords.positionInWindow()
-          homeSizePx = coords.size
-        }
         .testTag("home_screen_container"),
   ) {
     Surface(

@@ -876,14 +876,8 @@ class OppEditorViewModel : ViewModel() {
     viewModelScope.launch {
       val headerLogs =
         listOf(
-          "========================================",
-          "OPP Editor Flasher",
-          "Partition : ${partition.partitionName}",
-          "Source    : ${source.fileName} (${Formatters.formatFileSize(source.sizeBytes)})",
-          "Slot      : ${slotTarget.label}",
-          "Backup    : ${if (createBackup) RootFlasher.BACKUP_DIR_PATH else "Disabled"}",
-          "========================================",
-          "",
+          "- Preparing ${partition.partitionName}: ${source.fileName} (${Formatters.formatFileSize(source.sizeBytes)})",
+          "- Target: ${slotTarget.label}",
         )
       _uiState.update {
         it.copy(
@@ -1055,8 +1049,8 @@ class OppEditorViewModel : ViewModel() {
   }
 
   fun suggestedExportFilename(): String {
-    val name = _uiState.value.document?.fileName ?: "opp.bin"
-    return Formatters.buildModFilename(name)
+    val doc = _uiState.value.document ?: return "opp_mod.bin"
+    return Formatters.buildFreqExportFilename(doc)
   }
 
   fun exportToUri(context: Context, uri: Uri) {

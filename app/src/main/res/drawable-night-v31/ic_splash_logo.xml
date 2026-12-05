@@ -6,12 +6,12 @@
     android:viewportHeight="288">
     <path
         android:fillColor="@android:color/system_accent1_700"
-        android:pathData="M144,76.5 A67.5,67.5 0 1,0 144,211.5 A67.5,67.5 0 1,0 144,76.5 Z" />
+        android:pathData="M144,54 A90,90 0 1,0 144,234 A90,90 0 1,0 144,54 Z" />
     <group
-        android:translateX="100.8"
-        android:translateY="100.8"
-        android:scaleX="3.6"
-        android:scaleY="3.6">
+        android:translateX="86.4"
+        android:translateY="86.4"
+        android:scaleX="4.8"
+        android:scaleY="4.8">
         <path
             android:fillColor="@android:color/system_accent1_100"
             android:fillType="evenOdd"

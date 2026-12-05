@@ -65,10 +65,10 @@ class MainActivity : ComponentActivity() {
           val iconLoc = IntArray(2)
           iconView.getLocationInWindow(iconLoc)
 
-          // Match ic_splash_logo.xml (288dp canvas, 135dp centered hero circle)
+          // Match ic_splash_logo.xml (288dp canvas, 180dp centered hero circle)
           splashIconMetrics =
             SplashIconMetrics(
-              circleSizePx = (drawnWidthPx * (135f / 288f)).roundToInt(),
+              circleSizePx = (drawnWidthPx * (180f / 288f)).roundToInt(),
               centerInWindowX = iconLoc[0] + drawnCenterXInView,
               centerInWindowY = iconLoc[1] + drawnCenterYInView,
             )

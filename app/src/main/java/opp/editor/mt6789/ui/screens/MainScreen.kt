@@ -20,6 +20,8 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -95,10 +97,14 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -341,7 +347,20 @@ fun MainScreen(
             )
           },
         ) { innerPadding ->
-          Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+          var pagerCenterInWindow by remember { mutableStateOf<Offset?>(null) }
+          Box(
+            modifier =
+              Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .onGloballyPositioned { coords ->
+                  val pos = coords.positionInWindow()
+                  val sz = coords.size
+                  if (sz.width > 0 && sz.height > 0) {
+                    pagerCenterInWindow = Offset(pos.x + (sz.width / 2f), pos.y + (sz.height / 2f))
+                  }
+                },
+          ) {
             HorizontalPager(
               state = mainPagerState,
               userScrollEnabled = true,
@@ -351,12 +370,13 @@ fun MainScreen(
                   state = mainPagerState,
                   snapPositionalThreshold = 0.2f,
                 ),
-              modifier = Modifier.fillMaxSize(),
+              modifier = Modifier.fillMaxSize().clipToBounds(),
             ) { page ->
               when (MainTab.entries[page]) {
                 MainTab.HOME -> {
                   HomeTabContent(
                     splashIconMetrics = splashIconMetrics,
+                    pagerCenterInWindow = pagerCenterInWindow,
                     splashExited = splashExited,
                     onSplashFrameReady = onSplashFrameReady,
                   )
@@ -555,36 +575,36 @@ fun MainScreen(
               AnimatedVisibility(
                 visible = isFlasherTab,
                 enter =
-                  fadeIn(tween(durationMillis = 200)) +
+                  fadeIn(tween(durationMillis = 220)) +
                     expandHorizontally(
                       expandFrom = Alignment.Start,
+                      animationSpec =
+                        spring(
+                          dampingRatio = 0.78f,
+                          stiffness = Spring.StiffnessMediumLow,
+                        ),
+                    ) +
+                    scaleIn(
+                      initialScale = 0.65f,
+                      animationSpec =
+                        spring(
+                          dampingRatio = 0.68f,
+                          stiffness = Spring.StiffnessMediumLow,
+                        ),
+                    ),
+                exit =
+                  fadeOut(tween(durationMillis = 170)) +
+                    shrinkHorizontally(
+                      shrinkTowards = Alignment.Start,
                       animationSpec =
                         spring(
                           dampingRatio = 0.84f,
                           stiffness = Spring.StiffnessMediumLow,
                         ),
                     ) +
-                    scaleIn(
-                      initialScale = 0.72f,
-                      animationSpec =
-                        spring(
-                          dampingRatio = 0.74f,
-                          stiffness = Spring.StiffnessMediumLow,
-                        ),
-                    ),
-                exit =
-                  fadeOut(tween(durationMillis = 150)) +
-                    shrinkHorizontally(
-                      shrinkTowards = Alignment.Start,
-                      animationSpec =
-                        spring(
-                          dampingRatio = 0.86f,
-                          stiffness = Spring.StiffnessMediumLow,
-                        ),
-                    ) +
                     scaleOut(
-                      targetScale = 0.72f,
-                      animationSpec = tween(durationMillis = 150),
+                      targetScale = 0.65f,
+                      animationSpec = tween(durationMillis = 170),
                     ),
               ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -609,15 +629,32 @@ private fun FloatingRebootCircleButton(
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
+  val interactionSource = remember { MutableInteractionSource() }
+  val isPressed by interactionSource.collectIsPressedAsState()
+  val pressScale by
+    animateFloatAsState(
+      targetValue = if (isPressed) 0.90f else 1f,
+      animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium),
+      label = "reboot_fab_press_scale",
+    )
+
   Surface(
     onClick = onClick,
     enabled = enabled,
+    interactionSource = interactionSource,
     color = MaterialTheme.colorScheme.secondaryContainer,
     contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
     shape = CircleShape,
     tonalElevation = 3.dp,
     shadowElevation = 6.dp,
-    modifier = modifier.size(56.dp).testTag("flasher_power_popup_button"),
+    modifier =
+      modifier
+        .size(56.dp)
+        .graphicsLayer {
+          scaleX = pressScale
+          scaleY = pressScale
+        }
+        .testTag("flasher_power_popup_button"),
   ) {
     Box(contentAlignment = Alignment.Center) {
       Icon(
