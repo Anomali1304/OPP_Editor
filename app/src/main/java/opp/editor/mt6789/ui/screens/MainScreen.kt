@@ -19,6 +19,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -101,6 +102,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -530,123 +532,149 @@ fun MainScreen(
           }
         }
 
-        Column(
-          horizontalAlignment = Alignment.CenterHorizontally,
-          verticalArrangement = Arrangement.spacedBy(10.dp),
+        val showBottomDock = !useNavigationRail || showEditorToolbar
+        val surfaceColor = MaterialTheme.colorScheme.surface
+        Box(
+          contentAlignment = Alignment.BottomCenter,
           modifier =
             Modifier
               .align(Alignment.BottomCenter)
-              .navigationBarsPadding()
-              .padding(horizontal = 12.dp, vertical = 12.dp)
-              .graphicsLayer {
-                alpha = bottomChromeProgress
-                translationY = (1f - bottomChromeProgress) * bottomChromeSlidePx
-              },
-        ) {
-          AnimatedVisibility(
-            visible = showEditorToolbar,
-            enter =
-              fadeIn(tween(durationMillis = 150)) +
-                scaleIn(tween(durationMillis = 150), initialScale = 0.94f),
-            exit =
-              fadeOut(tween(durationMillis = 120)) +
-                scaleOut(tween(durationMillis = 120), targetScale = 0.94f),
-          ) {
-            val canUndo =
-              when (activePageTab) {
-                MainTab.CPU -> uiState.cpuUndoStackSize > 0
-                MainTab.GPU -> uiState.gpuUndoStackSize > 0
-                else -> false
-              }
-            val canRedo =
-              when (activePageTab) {
-                MainTab.CPU -> uiState.cpuRedoStackSize > 0
-                MainTab.GPU -> uiState.gpuRedoStackSize > 0
-                else -> false
-              }
-            val canReset =
-              when (activePageTab) {
-                MainTab.CPU -> (uiState.cpuDocument?.modifiedCount ?: 0) > 0
-                MainTab.GPU -> (uiState.gpuDocument?.modifiedCount ?: 0) > 0
-                else -> false
-              }
-            FloatingEditorActionPill(
-              canUndo = canUndo,
-              canRedo = canRedo,
-              canReset = canReset,
-              onOpenFile = {
-                if (activePageTab == MainTab.CPU) onPickCpuFile() else onPickGpuFile()
-              },
-              onUndo = { onUndo(activePageTab) },
-              onRedo = { onRedo(activePageTab) },
-              onReset = { onReset(activePageTab) },
-              onExport = { onExport(activePageTab) },
-            )
-          }
-
-          if (!useNavigationRail) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.Center,
-              modifier =
-                Modifier
-                  .widthIn(max = 440.dp)
-                  .fillMaxWidth()
-                  .animateContentSize(
-                    animationSpec =
-                      spring(
-                        dampingRatio = 0.84f,
-                        stiffness = Spring.StiffnessMediumLow,
+              .fillMaxWidth()
+              .then(
+                if (showBottomDock) {
+                  Modifier
+                    .background(
+                      Brush.verticalGradient(
+                        0.0f to Color.Transparent,
+                        0.28f to surfaceColor.copy(alpha = 0.68f),
+                        0.62f to surfaceColor.copy(alpha = 0.92f),
+                        1.0f to surfaceColor.copy(alpha = 0.98f),
                       ),
-                  ),
+                    )
+                    .padding(top = 28.dp)
+                } else {
+                  Modifier
+                },
+              ),
+        ) {
+          Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier =
+              Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 12.dp)
+                .graphicsLayer {
+                  alpha = bottomChromeProgress
+                  translationY = (1f - bottomChromeProgress) * bottomChromeSlidePx
+                },
+          ) {
+            AnimatedVisibility(
+              visible = showEditorToolbar,
+              enter =
+                fadeIn(tween(durationMillis = 150)) +
+                  scaleIn(tween(durationMillis = 150), initialScale = 0.94f),
+              exit =
+                fadeOut(tween(durationMillis = 120)) +
+                  scaleOut(tween(durationMillis = 120), targetScale = 0.94f),
             ) {
-              FloatingBottomBar(
-                pagerState = mainPagerState,
-                onSelectTab = navigateToTab,
-                modifier = Modifier.weight(1f),
+              val canUndo =
+                when (activePageTab) {
+                  MainTab.CPU -> uiState.cpuUndoStackSize > 0
+                  MainTab.GPU -> uiState.gpuUndoStackSize > 0
+                  else -> false
+                }
+              val canRedo =
+                when (activePageTab) {
+                  MainTab.CPU -> uiState.cpuRedoStackSize > 0
+                  MainTab.GPU -> uiState.gpuRedoStackSize > 0
+                  else -> false
+                }
+              val canReset =
+                when (activePageTab) {
+                  MainTab.CPU -> (uiState.cpuDocument?.modifiedCount ?: 0) > 0
+                  MainTab.GPU -> (uiState.gpuDocument?.modifiedCount ?: 0) > 0
+                  else -> false
+                }
+              FloatingEditorActionPill(
+                canUndo = canUndo,
+                canRedo = canRedo,
+                canReset = canReset,
+                onOpenFile = {
+                  if (activePageTab == MainTab.CPU) onPickCpuFile() else onPickGpuFile()
+                },
+                onUndo = { onUndo(activePageTab) },
+                onRedo = { onRedo(activePageTab) },
+                onReset = { onReset(activePageTab) },
+                onExport = { onExport(activePageTab) },
               )
+            }
 
-              AnimatedVisibility(
-                visible = isFlasherTab,
-                enter =
-                  fadeIn(tween(durationMillis = 220)) +
-                    expandHorizontally(
-                      expandFrom = Alignment.Start,
-                      animationSpec =
-                        spring(
-                          dampingRatio = 0.78f,
-                          stiffness = Spring.StiffnessMediumLow,
-                        ),
-                    ) +
-                    scaleIn(
-                      initialScale = 0.65f,
-                      animationSpec =
-                        spring(
-                          dampingRatio = 0.68f,
-                          stiffness = Spring.StiffnessMediumLow,
-                        ),
-                    ),
-                exit =
-                  fadeOut(tween(durationMillis = 170)) +
-                    shrinkHorizontally(
-                      shrinkTowards = Alignment.Start,
+            if (!useNavigationRail) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+                modifier =
+                  Modifier
+                    .widthIn(max = 440.dp)
+                    .fillMaxWidth()
+                    .animateContentSize(
                       animationSpec =
                         spring(
                           dampingRatio = 0.84f,
                           stiffness = Spring.StiffnessMediumLow,
                         ),
-                    ) +
-                    scaleOut(
-                      targetScale = 0.65f,
-                      animationSpec = tween(durationMillis = 170),
                     ),
               ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                  Spacer(Modifier.width(8.dp))
-                  FloatingRebootCircleButton(
-                    enabled = !uiState.isFlashing,
-                    onClick = onOpenPowerOptions,
-                  )
+                FloatingBottomBar(
+                  pagerState = mainPagerState,
+                  onSelectTab = navigateToTab,
+                  modifier = Modifier.weight(1f),
+                )
+
+                AnimatedVisibility(
+                  visible = isFlasherTab,
+                  enter =
+                    fadeIn(tween(durationMillis = 220)) +
+                      expandHorizontally(
+                        expandFrom = Alignment.Start,
+                        animationSpec =
+                          spring(
+                            dampingRatio = 0.78f,
+                            stiffness = Spring.StiffnessMediumLow,
+                          ),
+                      ) +
+                      scaleIn(
+                        initialScale = 0.65f,
+                        animationSpec =
+                          spring(
+                            dampingRatio = 0.68f,
+                            stiffness = Spring.StiffnessMediumLow,
+                          ),
+                      ),
+                  exit =
+                    fadeOut(tween(durationMillis = 170)) +
+                      shrinkHorizontally(
+                        shrinkTowards = Alignment.Start,
+                        animationSpec =
+                          spring(
+                            dampingRatio = 0.84f,
+                            stiffness = Spring.StiffnessMediumLow,
+                          ),
+                      ) +
+                      scaleOut(
+                        targetScale = 0.65f,
+                        animationSpec = tween(durationMillis = 170),
+                      ),
+                ) {
+                  Row(verticalAlignment = Alignment.CenterVertically) {
+                    Spacer(Modifier.width(8.dp))
+                    FloatingRebootCircleButton(
+                      enabled = !uiState.isFlashing,
+                      onClick = onOpenPowerOptions,
+                    )
+                  }
                 }
               }
             }
@@ -679,8 +707,9 @@ private fun FloatingRebootCircleButton(
     color = MaterialTheme.colorScheme.secondaryContainer,
     contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
     shape = CircleShape,
-    tonalElevation = 3.dp,
-    shadowElevation = 6.dp,
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+    tonalElevation = 4.dp,
+    shadowElevation = 8.dp,
     modifier =
       modifier
         .size(56.dp)
@@ -712,10 +741,11 @@ private fun FloatingBottomBar(
     (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, maxPageIndex)
 
   Surface(
-    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    color = MaterialTheme.colorScheme.surfaceContainerHighest,
     shape = CircleShape,
-    tonalElevation = 3.dp,
-    shadowElevation = 6.dp,
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+    tonalElevation = 4.dp,
+    shadowElevation = 8.dp,
     modifier = modifier.fillMaxWidth(),
   ) {
     BoxWithConstraints(modifier = Modifier.fillMaxWidth().padding(4.dp)) {
@@ -833,10 +863,11 @@ private fun FloatingEditorActionPill(
   modifier: Modifier = Modifier,
 ) {
   Surface(
-    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    color = MaterialTheme.colorScheme.surfaceContainerHighest,
     shape = CircleShape,
-    tonalElevation = 3.dp,
-    shadowElevation = 6.dp,
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+    tonalElevation = 4.dp,
+    shadowElevation = 8.dp,
     modifier = modifier,
   ) {
     Row(
