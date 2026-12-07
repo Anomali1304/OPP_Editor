@@ -76,14 +76,21 @@ class OppEditorViewModelTest {
     val vm = OppEditorViewModel()
     vm.loadParsedDocument(parsed)
 
-    val err = vm.updateCpuEntry(CpuCluster.LITTLE_CPU, index = 23, freqMhz = 475, volt = 63750, posdiv = 2)
+    // Bottom OPP (index 23) cannot go below stock (500 MHz / 712.5 mV in buildStockMcupm)
+    assertNotNull(vm.updateCpuEntry(CpuCluster.LITTLE_CPU, index = 23, freqMhz = 475, volt = 71_250, posdiv = 2))
+    assertNotNull(vm.updateCpuEntry(CpuCluster.LITTLE_CPU, index = 23, freqMhz = 500, volt = 70_000, posdiv = 2))
+
+    // Raising bottom OPP (index 23) up to <= row 22 mirrors dup row 24 and stays undoable
+    val row22Freq = parsed.tables.first { it.cluster == CpuCluster.LITTLE_CPU }.entries[22].freqMhz
+    val bumpedFreq = minOf(row22Freq, 525)
+    val err = vm.updateCpuEntry(CpuCluster.LITTLE_CPU, index = 23, freqMhz = bumpedFreq, volt = 72_500, posdiv = 2)
     assertNull(err)
 
     val afterEdit = vm.uiState.value.document as OppDocument.CpuMcupmDocument
     val smallAfter = afterEdit.tables.first { it.cluster == CpuCluster.LITTLE_CPU }
-    assertEquals(475, smallAfter.entries[23].freqMhz)
-    assertEquals(475, smallAfter.entries[24].freqMhz)
-    assertEquals(63750, smallAfter.entries[24].volt)
+    assertEquals(bumpedFreq, smallAfter.entries[23].freqMhz)
+    assertEquals(bumpedFreq, smallAfter.entries[24].freqMhz)
+    assertEquals(72_500, smallAfter.entries[24].volt)
     assertEquals(smallAfter.entries[23].word0, smallAfter.entries[24].word0)
     assertEquals(2, afterEdit.modifiedCount)
     assertEquals(1, afterEdit.visibleModifiedCount)
@@ -410,6 +417,85 @@ class OppEditorViewModelTest {
     val expectedGpuMax = Formatters.formatMhzValueFromKhz(topGpuEntry.freqKhz)
     val expectedGpuVolt = Formatters.formatMvValue(topGpuEntry.volt)
     assertEquals("GPU${expectedGpuMax}_${expectedGpuVolt}mV.ko", vm.suggestedExportFilename())
+  }
+
+  @Test
+  fun `stock bottom opp floor is enforced across all cpu tables and sync mode`() {
+    val parsed = (McupmParser.parse("mcupm.img", buildStockMcupm()) as ParseResult.Success).document
+      as OppDocument.CpuMcupmDocument
+    val vm = OppEditorViewModel()
+    vm.loadParsedDocument(parsed)
+
+    for (cluster in CpuCluster.entries) {
+      val table = vm.uiState.value.cpuDocument!!.tables.first { it.cluster == cluster }
+      val bottomEntry = table.visibleEntries.last()
+      val bottomIdx = bottomEntry.index
+      assertNotNull(
+        vm.updateCpuEntry(cluster, bottomIdx, bottomEntry.freqMhz - 25, bottomEntry.volt, bottomEntry.posdiv, sync = false),
+      )
+      assertNotNull(
+        vm.updateCpuEntry(cluster, bottomIdx, bottomEntry.freqMhz, bottomEntry.volt - 625, bottomEntry.posdiv, sync = false),
+      )
+      assertNotNull(
+        vm.updateCpuEntry(cluster, bottomIdx, bottomEntry.freqMhz - 25, bottomEntry.volt, bottomEntry.posdiv, sync = true),
+      )
+
+      // Even when adjusting top row downward with sync=true, bottom row stays >= stock floor
+      assertNull(
+        vm.adjustCpuEntry(cluster, index = 0, freqDeltaMhz = -100, voltDelta10uV = -5000, sync = true),
+      )
+      val updatedTable = vm.uiState.value.cpuDocument!!.tables.first { it.cluster == cluster }
+      val updatedBottom = updatedTable.visibleEntries.last()
+      assertTrue(updatedBottom.freqMhz >= bottomEntry.freqMhz)
+      assertTrue(updatedBottom.volt >= bottomEntry.volt)
+    }
+  }
+
+  @Test
+  fun `cpu sync toggle persists across clusters and undo stays isolated between cpu and gpu`() {
+    val cpuDoc = (McupmParser.parse("mcupm.img", buildStockMcupm()) as ParseResult.Success).document
+      as OppDocument.CpuMcupmDocument
+    val gpuDoc = (Elf64GpuParser.parse("mtk_gpufreq_mt6789.ko", OppBinaryParserTest().buildSyntheticGpuKo()) as ParseResult.Success).document
+      as OppDocument.GpuFreqDocument
+
+    val vm = OppEditorViewModel()
+    vm.loadParsedDocument(cpuDoc)
+    vm.setCpuSyncEnabled(true)
+    assertTrue(vm.uiState.value.cpuSyncEnabled)
+
+    vm.selectCpuCluster(CpuCluster.BIG_CPU)
+    assertTrue(vm.uiState.value.cpuSyncEnabled)
+    vm.selectCpuCluster(CpuCluster.BUS)
+    assertTrue(vm.uiState.value.cpuSyncEnabled)
+
+    // Edit CPU row and verify no-op edit does not push duplicate undo entries
+    val topCpuFreq = vm.uiState.value.cpuDocument!!.tables.first().entries[0].freqMhz
+    val topCpuVolt = vm.uiState.value.cpuDocument!!.tables.first().entries[0].volt
+    assertNull(vm.updateCpuEntry(CpuCluster.LITTLE_CPU, 0, topCpuFreq + 50, topCpuVolt, 0))
+    assertEquals(1, vm.uiState.value.cpuUndoStackSize)
+    assertNull(vm.updateCpuEntry(CpuCluster.LITTLE_CPU, 0, topCpuFreq + 50, topCpuVolt, 0))
+    assertEquals(1, vm.uiState.value.cpuUndoStackSize)
+
+    // Load GPU and edit GPU row
+    vm.loadParsedDocument(gpuDoc)
+    assertTrue(vm.uiState.value.cpuSyncEnabled)
+    val topGpu = vm.uiState.value.gpuDocument!!.entries[0]
+    assertNull(vm.updateGpuEntry(0, topGpu.freqKhz + 25_000L, topGpu.volt, topGpu.vsram, topGpu.posdiv, topGpu.vaging))
+    assertEquals(1, vm.uiState.value.gpuUndoStackSize)
+    assertEquals(1, vm.uiState.value.cpuUndoStackSize)
+
+    // Explicit undo on CPU while GPU tab is selected only undoes CPU
+    vm.undo(MainTab.CPU)
+    assertEquals(0, vm.uiState.value.cpuUndoStackSize)
+    assertEquals(0, vm.uiState.value.cpuDocument!!.modifiedCount)
+    assertEquals(1, vm.uiState.value.gpuUndoStackSize)
+    assertTrue(vm.uiState.value.gpuDocument!!.modifiedCount > 0)
+
+    // Switching back and undoing GPU works cleanly
+    vm.selectTab(MainTab.GPU)
+    vm.undo(MainTab.GPU)
+    assertEquals(0, vm.uiState.value.gpuUndoStackSize)
+    assertEquals(0, vm.uiState.value.gpuDocument!!.modifiedCount)
   }
 
   private fun buildStockMcupm(): ByteArray {

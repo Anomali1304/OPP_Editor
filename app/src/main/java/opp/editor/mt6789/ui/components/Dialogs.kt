@@ -49,6 +49,7 @@ import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.SettingsBackupRestore
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
@@ -483,7 +484,11 @@ fun QuickValueEditDialog(
   quickDeltas: List<Pair<Double, String>> = emptyList(),
   isDecimal: Boolean = false,
   stepNote: String? = null,
-  onConfirm: (String) -> Unit,
+  originalValueLabel: String? = null,
+  resetLabel: String = "Reset",
+  onReset: (() -> String?)? = null,
+  validateInput: (String) -> String? = { null },
+  onConfirm: (String) -> String?,
   onDismiss: () -> Unit,
 ) {
   var textState by remember(initialValue) {
@@ -494,7 +499,16 @@ fun QuickValueEditDialog(
       ),
     )
   }
+  var submitError by remember(initialValue) { mutableStateOf<String?>(null) }
   val focusRequester = remember { FocusRequester() }
+
+  val liveWarning =
+    if (textState.text.isBlank()) {
+      null
+    } else {
+      validateInput(textState.text)
+    }
+  val activeWarning = submitError ?: liveWarning
 
   LaunchedEffect(Unit) {
     focusRequester.requestFocus()
@@ -525,7 +539,7 @@ fun QuickValueEditDialog(
       }
     },
     text = {
-      Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         OutlinedTextField(
           value = textState,
           onValueChange = { next ->
@@ -536,9 +550,11 @@ fun QuickValueEditDialog(
                 next.text.filter { it.isDigit() }
               }
             textState = next.copy(text = sanitized)
+            submitError = null
           },
           label = { Text(title) },
           suffix = { Text(unit) },
+          isError = activeWarning != null,
           singleLine = true,
           keyboardOptions =
             KeyboardOptions(
@@ -568,11 +584,94 @@ fun QuickValueEditDialog(
                       next.toLong().toString()
                     }
                   textState = TextFieldValue(nextText, TextRange(nextText.length))
+                  submitError = null
                 },
                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
                 modifier = Modifier.weight(1f).heightIn(min = 40.dp),
               ) {
                 Text(label, style = MaterialTheme.typography.labelSmall)
+              }
+            }
+          }
+        }
+
+        AnimatedVisibility(
+          visible = activeWarning != null,
+          enter = fadeIn(tween(durationMillis = 140)),
+          exit = fadeOut(tween(durationMillis = 120)),
+        ) {
+          if (activeWarning != null) {
+            Surface(
+              color = MaterialTheme.colorScheme.errorContainer,
+              shape = RoundedCornerShape(10.dp),
+              modifier = Modifier.fillMaxWidth().testTag("quick_edit_limit_warning"),
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.WarningAmber,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.onErrorContainer,
+                  modifier = Modifier.size(16.dp),
+                )
+                Text(
+                  text = activeWarning,
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onErrorContainer,
+                )
+              }
+            }
+          }
+        }
+
+        if (onReset != null) {
+          Surface(
+            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+              Column(modifier = Modifier.weight(1f)) {
+                Text(
+                  text = "Modified",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onSecondaryContainer,
+                  fontWeight = FontWeight.SemiBold,
+                )
+                if (originalValueLabel != null) {
+                  Text(
+                    text = "Default: $originalValueLabel",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
+                  )
+                }
+              }
+              FilledTonalButton(
+                onClick = {
+                  val err = onReset()
+                  if (err != null) {
+                    submitError = err
+                  } else {
+                    onDismiss()
+                  }
+                },
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                modifier = Modifier.height(36.dp).testTag("quick_edit_reset_button"),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.SettingsBackupRestore,
+                  contentDescription = resetLabel,
+                  modifier = Modifier.size(16.dp),
+                )
+                Spacer(Modifier.width(5.dp))
+                Text(resetLabel, style = MaterialTheme.typography.labelMedium)
               }
             }
           }
@@ -589,9 +688,15 @@ fun QuickValueEditDialog(
     },
     confirmButton = {
       Button(
+        enabled = textState.text.isNotBlank() && liveWarning == null,
         onClick = {
           if (textState.text.isNotBlank()) {
-            onConfirm(textState.text)
+            val err = onConfirm(textState.text)
+            if (err != null) {
+              submitError = err
+            } else {
+              onDismiss()
+            }
           }
         },
         modifier = Modifier.testTag("quick_edit_confirm_button"),

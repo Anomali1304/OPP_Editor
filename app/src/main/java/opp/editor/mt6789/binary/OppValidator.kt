@@ -43,6 +43,16 @@ object OppValidator {
     CpuCluster.LITTLE_CPU, CpuCluster.BIG_CPU -> 2725
   }
 
+  fun getMinFreqMhz(table: CpuOppTable): Int {
+    val last = table.visibleEntries.lastOrNull() ?: return MIN_CPU_FREQ_MHZ
+    return McupmCodec.decodeWord0(last.originalWord0).freqMhz.coerceIn(1, getMaxFreqMhz(table.cluster))
+  }
+
+  fun getMinVolt10uV(table: CpuOppTable): Int {
+    val last = table.visibleEntries.lastOrNull() ?: return MIN_CPU_VOLT_10UV
+    return McupmCodec.decodeWord0(last.originalWord0).volt.coerceIn(1, MAX_CPU_VOLT_10UV)
+  }
+
   fun validateCpuEdit(
     table: CpuOppTable,
     index: Int,
@@ -53,17 +63,31 @@ object OppValidator {
     if (index < 0 || index >= table.entries.size) {
       return ValidationResult(false, "Row index $index out of range.")
     }
+    val minFreq = getMinFreqMhz(table)
     val maxFreq = getMaxFreqMhz(table.cluster)
-    if (freqMhz !in 1..maxFreq) {
+    if (freqMhz < minFreq) {
       return ValidationResult(
         false,
-        "Frequency must be between 1 and $maxFreq MHz.",
+        "Below lower limit: stock bottom OPP is $minFreq MHz.",
       )
     }
-    if (volt !in 1..MAX_CPU_VOLT_10UV) {
+    if (freqMhz > maxFreq) {
       return ValidationResult(
         false,
-        "Voltage must be between 1 and ${Formatters.formatMv(MAX_CPU_VOLT_10UV)}.",
+        "Exceeds upper limit: maximum is $maxFreq MHz.",
+      )
+    }
+    val minVolt = getMinVolt10uV(table)
+    if (volt < minVolt) {
+      return ValidationResult(
+        false,
+        "Below lower limit: stock bottom voltage is ${Formatters.formatMv(minVolt)}.",
+      )
+    }
+    if (volt > MAX_CPU_VOLT_10UV) {
+      return ValidationResult(
+        false,
+        "Exceeds upper limit: maximum voltage is ${Formatters.formatMv(MAX_CPU_VOLT_10UV)}.",
       )
     }
     if (posdiv !in 0..McupmCodec.MAX_POSDIV) {
@@ -157,22 +181,40 @@ object OppValidator {
     if (index < 0 || index >= entries.size) {
       return ValidationResult(false, "Row index $index out of range.")
     }
-    if (freqKhz !in GPU_CUSTOM_MIN_FREQ_KHZ..GPU_CUSTOM_MAX_FREQ_KHZ) {
+    if (freqKhz < GPU_CUSTOM_MIN_FREQ_KHZ) {
       return ValidationResult(
         false,
-        "Frequency must be between ${Formatters.formatKhzToMhz(GPU_CUSTOM_MIN_FREQ_KHZ)} and ${Formatters.formatKhzToMhz(GPU_CUSTOM_MAX_FREQ_KHZ)}.",
+        "Below lower limit: minimum is ${Formatters.formatKhzToMhz(GPU_CUSTOM_MIN_FREQ_KHZ)}.",
       )
     }
-    if (volt !in GPU_CUSTOM_MIN_VOLT_10UV..GPU_CUSTOM_MAX_VOLT_10UV) {
+    if (freqKhz > GPU_CUSTOM_MAX_FREQ_KHZ) {
       return ValidationResult(
         false,
-        "Voltage must be between ${Formatters.formatMv(GPU_CUSTOM_MIN_VOLT_10UV)} and ${Formatters.formatMv(GPU_CUSTOM_MAX_VOLT_10UV)}.",
+        "Exceeds upper limit: maximum is ${Formatters.formatKhzToMhz(GPU_CUSTOM_MAX_FREQ_KHZ)}.",
       )
     }
-    if (vsram !in GPU_CUSTOM_MIN_VOLT_10UV..GPU_CUSTOM_MAX_VOLT_10UV) {
+    if (volt < GPU_CUSTOM_MIN_VOLT_10UV) {
       return ValidationResult(
         false,
-        "VSRAM must be between ${Formatters.formatMv(GPU_CUSTOM_MIN_VOLT_10UV)} and ${Formatters.formatMv(GPU_CUSTOM_MAX_VOLT_10UV)}.",
+        "Below lower limit: minimum voltage is ${Formatters.formatMv(GPU_CUSTOM_MIN_VOLT_10UV)}.",
+      )
+    }
+    if (volt > GPU_CUSTOM_MAX_VOLT_10UV) {
+      return ValidationResult(
+        false,
+        "Exceeds upper limit: maximum voltage is ${Formatters.formatMv(GPU_CUSTOM_MAX_VOLT_10UV)}.",
+      )
+    }
+    if (vsram < GPU_CUSTOM_MIN_VOLT_10UV) {
+      return ValidationResult(
+        false,
+        "Below lower limit: minimum VSRAM is ${Formatters.formatMv(GPU_CUSTOM_MIN_VOLT_10UV)}.",
+      )
+    }
+    if (vsram > GPU_CUSTOM_MAX_VOLT_10UV) {
+      return ValidationResult(
+        false,
+        "Exceeds upper limit: maximum VSRAM is ${Formatters.formatMv(GPU_CUSTOM_MAX_VOLT_10UV)}.",
       )
     }
     if (posdiv !in 0L..MAX_U32) {
@@ -221,14 +263,22 @@ object OppValidator {
       is OppDocument.CpuMcupmDocument -> {
         for (table in document.tables) {
           val entries = table.entries
+          val minFreq = getMinFreqMhz(table)
           val maxFreq = getMaxFreqMhz(table.cluster)
+          val minVolt = getMinVolt10uV(table)
           for (i in entries.indices) {
             val e = entries[i]
-            if (e.freqMhz !in 1..maxFreq) {
-              return ValidationResult(false, "${table.cluster.shortTitle} #$i: freq exceeds $maxFreq MHz limit.")
+            if (e.freqMhz !in minFreq..maxFreq) {
+              return ValidationResult(
+                false,
+                "${table.cluster.shortTitle} #$i: freq must stay between $minFreq and $maxFreq MHz.",
+              )
             }
-            if (e.volt !in 1..MAX_CPU_VOLT_10UV) {
-              return ValidationResult(false, "${table.cluster.shortTitle} #$i: volt exceeds ${Formatters.formatMv(MAX_CPU_VOLT_10UV)}.")
+            if (e.volt !in minVolt..MAX_CPU_VOLT_10UV) {
+              return ValidationResult(
+                false,
+                "${table.cluster.shortTitle} #$i: volt must stay between ${Formatters.formatMv(minVolt)} and ${Formatters.formatMv(MAX_CPU_VOLT_10UV)}.",
+              )
             }
             if (e.posdiv !in 0..McupmCodec.MAX_POSDIV) {
               return ValidationResult(false, "${table.cluster.shortTitle} #$i: invalid posdiv.")

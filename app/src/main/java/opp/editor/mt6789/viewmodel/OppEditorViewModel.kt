@@ -40,6 +40,10 @@ data class OppEditorUiState(
   val cpuDocument: OppDocument.CpuMcupmDocument? = null,
   val gpuDocument: OppDocument.GpuFreqDocument? = null,
   val selectedCpuCluster: CpuCluster = CpuCluster.LITTLE_CPU,
+  val cpuSyncEnabled: Boolean = false,
+  val gpuSyncEnabled: Boolean = false,
+  val gpuAutoVsramEnabled: Boolean = true,
+  val pendingActionTab: MainTab? = null,
   val cpuUndoStackSize: Int = 0,
   val gpuUndoStackSize: Int = 0,
   val isLoading: Boolean = false,
@@ -71,14 +75,19 @@ data class OppEditorUiState(
   val errorDialog: ErrorBannerState? = null,
   val statusMessage: String? = null,
 ) {
+  fun documentForTab(tab: MainTab): OppDocument? =
+    when (tab) {
+      MainTab.HOME -> null
+      MainTab.CPU -> cpuDocument
+      MainTab.GPU -> gpuDocument
+      MainTab.FLASHER -> null
+    }
+
   val document: OppDocument?
-    get() =
-      when (selectedTab) {
-        MainTab.HOME -> null
-        MainTab.CPU -> cpuDocument
-        MainTab.GPU -> gpuDocument
-        MainTab.FLASHER -> null
-      }
+    get() = documentForTab(selectedTab)
+
+  val activeActionDocument: OppDocument?
+    get() = documentForTab(pendingActionTab ?: selectedTab)
 
   val undoStackSize: Int
     get() =
@@ -108,6 +117,18 @@ class OppEditorViewModel : ViewModel() {
   private val cpuUndoStack = ArrayDeque<OppDocument.CpuMcupmDocument>()
   private val gpuUndoStack = ArrayDeque<OppDocument.GpuFreqDocument>()
   private var pickedFlashUri: Uri? = null
+
+  fun setCpuSyncEnabled(enabled: Boolean) {
+    _uiState.update { it.copy(cpuSyncEnabled = enabled) }
+  }
+
+  fun setGpuSyncEnabled(enabled: Boolean) {
+    _uiState.update { it.copy(gpuSyncEnabled = enabled) }
+  }
+
+  fun setGpuAutoVsramEnabled(enabled: Boolean) {
+    _uiState.update { it.copy(gpuAutoVsramEnabled = enabled) }
+  }
 
   fun selectTab(tab: MainTab) {
     _uiState.update { it.copy(selectedTab = tab) }
@@ -267,7 +288,9 @@ class OppEditorViewModel : ViewModel() {
     val freqDelta = freqMhz - oldEntry.freqMhz
     val voltDelta = roundedVolt - oldEntry.volt
 
+    val minFreq = OppValidator.getMinFreqMhz(table)
     val maxFreq = OppValidator.getMaxFreqMhz(cluster)
+    val minVolt = OppValidator.getMinVolt10uV(table)
     val maxVolt = OppValidator.MAX_CPU_VOLT_10UV
 
     if (!sync) {
@@ -276,15 +299,19 @@ class OppEditorViewModel : ViewModel() {
         return validation.errorMessage ?: "Invalid OPP entry."
       }
     } else {
-      if (freqMhz !in OppValidator.MIN_CPU_FREQ_MHZ..maxFreq) {
-        return "Frequency must be between ${OppValidator.MIN_CPU_FREQ_MHZ} and $maxFreq MHz."
+      if (freqMhz < minFreq) {
+        return "Below lower limit: stock bottom OPP is $minFreq MHz."
       }
-      if (roundedVolt !in OppValidator.MIN_CPU_VOLT_10UV..maxVolt) {
-        return "Voltage must be between 450 mV and ${Formatters.formatMv(maxVolt)}."
+      if (freqMhz > maxFreq) {
+        return "Exceeds upper limit: maximum is $maxFreq MHz."
+      }
+      if (roundedVolt < minVolt) {
+        return "Below lower limit: stock bottom voltage is ${Formatters.formatMv(minVolt)}."
+      }
+      if (roundedVolt > maxVolt) {
+        return "Exceeds upper limit: maximum voltage is ${Formatters.formatMv(maxVolt)}."
       }
     }
-
-    pushCpuUndo(doc)
 
     val updatedTables =
       doc.tables.map { tbl ->
@@ -298,10 +325,10 @@ class OppEditorViewModel : ViewModel() {
               if (idx == index || shouldMirror) {
                 entry.copy(freqMhz = freqMhz, volt = roundedVolt, posdiv = posdiv)
               } else if (sync) {
-                val nextFreq = (entry.freqMhz + freqDelta).coerceIn(1, maxFreq)
+                val nextFreq = (entry.freqMhz + freqDelta).coerceIn(minFreq, maxFreq)
                 val nextVolt =
                   OppValidator.roundVoltStep(
-                    (entry.volt + voltDelta).coerceIn(OppValidator.MIN_CPU_VOLT_10UV, maxVolt),
+                    (entry.volt + voltDelta).coerceIn(minVolt, maxVolt),
                   )
                 val nextPosdiv = if (nextFreq >= 1500) 0 else if (nextFreq >= 800) 1 else 2
                 entry.copy(freqMhz = nextFreq, volt = nextVolt, posdiv = nextPosdiv)
@@ -328,6 +355,12 @@ class OppEditorViewModel : ViewModel() {
         }
       }
 
+    if (updatedTables == doc.tables) {
+      return null
+    }
+
+    pushCpuUndo(doc)
+
     _uiState.update {
       it.copy(
         cpuDocument = doc.copy(tables = updatedTables),
@@ -343,33 +376,32 @@ class OppEditorViewModel : ViewModel() {
     freqDeltaMhz: Int,
     voltDelta10uV: Int,
     sync: Boolean,
-  ) {
-    val doc = _uiState.value.cpuDocument ?: return
-    val table = doc.tables.firstOrNull { it.cluster == cluster } ?: return
-    val entry = table.entries.getOrNull(index) ?: return
+  ): String? {
+    val doc = _uiState.value.cpuDocument ?: return "No CPU file loaded."
+    val table = doc.tables.firstOrNull { it.cluster == cluster } ?: return "Table not found."
+    val entry = table.entries.getOrNull(index) ?: return "Row not found."
+    val minFreq = OppValidator.getMinFreqMhz(table)
     val maxFreq = OppValidator.getMaxFreqMhz(cluster)
-    val newFreq = (entry.freqMhz + freqDeltaMhz).coerceIn(1, maxFreq)
-    val newVolt = (entry.volt + voltDelta10uV).coerceIn(OppValidator.MIN_CPU_VOLT_10UV, OppValidator.MAX_CPU_VOLT_10UV)
-    updateCpuEntry(cluster, index, newFreq, newVolt, entry.posdiv, sync)
+    val minVolt = OppValidator.getMinVolt10uV(table)
+    val newFreq = (entry.freqMhz + freqDeltaMhz).coerceIn(minFreq, maxFreq)
+    val newVolt = (entry.volt + voltDelta10uV).coerceIn(minVolt, OppValidator.MAX_CPU_VOLT_10UV)
+    return updateCpuEntry(cluster, index, newFreq, newVolt, entry.posdiv, sync)
   }
 
-  fun revertCpuEntry(cluster: CpuCluster, index: Int) {
-    val doc = _uiState.value.cpuDocument ?: return
-    val table = doc.tables.firstOrNull { it.cluster == cluster } ?: return
-    val target = table.entries.getOrNull(index) ?: return
+  fun revertCpuEntry(cluster: CpuCluster, index: Int): String? {
+    val doc = _uiState.value.cpuDocument ?: return "No CPU file loaded."
+    val table = doc.tables.firstOrNull { it.cluster == cluster } ?: return "Table not found."
+    val target = table.entries.getOrNull(index) ?: return "Row not found."
     val orig = McupmCodec.decodeWord0(target.originalWord0)
     val validation = OppValidator.validateCpuEdit(table, index, orig.freqMhz, orig.volt, orig.posdiv)
     if (!validation.isValid) {
-      _uiState.update {
-        it.copy(
-          statusMessage =
-            validation.errorMessage
-              ?: "Cannot revert row #$index alone while neighbor frequencies would break non-increasing order.",
-        )
-      }
-      return
+      val msg =
+        validation.errorMessage
+          ?: "Cannot revert row #$index alone while neighbor frequencies would break non-increasing order."
+      _uiState.update { it.copy(statusMessage = msg) }
+      return msg
     }
-    updateCpuEntry(cluster, index, orig.freqMhz, orig.volt, orig.posdiv)
+    return updateCpuEntry(cluster, index, orig.freqMhz, orig.volt, orig.posdiv)
   }
 
   fun updateGpuEntry(
@@ -431,18 +463,25 @@ class OppEditorViewModel : ViewModel() {
         return validation.errorMessage ?: "Invalid GPU OPP entry."
       }
     } else {
-      if (freqKhz !in OppValidator.GPU_CUSTOM_MIN_FREQ_KHZ..OppValidator.GPU_CUSTOM_MAX_FREQ_KHZ) {
-        return "Frequency is outside range (${Formatters.formatKhzToMhz(OppValidator.GPU_CUSTOM_MIN_FREQ_KHZ)}–${Formatters.formatKhzToMhz(OppValidator.GPU_CUSTOM_MAX_FREQ_KHZ)})."
+      if (freqKhz < OppValidator.GPU_CUSTOM_MIN_FREQ_KHZ) {
+        return "Below lower limit: minimum is ${Formatters.formatKhzToMhz(OppValidator.GPU_CUSTOM_MIN_FREQ_KHZ)}."
       }
-      if (roundedVolt !in OppValidator.GPU_CUSTOM_MIN_VOLT_10UV..OppValidator.GPU_CUSTOM_MAX_VOLT_10UV) {
-        return "Voltage is outside range (${Formatters.formatMv(OppValidator.GPU_CUSTOM_MIN_VOLT_10UV)}–${Formatters.formatMv(OppValidator.GPU_CUSTOM_MAX_VOLT_10UV)})."
+      if (freqKhz > OppValidator.GPU_CUSTOM_MAX_FREQ_KHZ) {
+        return "Exceeds upper limit: maximum is ${Formatters.formatKhzToMhz(OppValidator.GPU_CUSTOM_MAX_FREQ_KHZ)}."
       }
-      if (roundedVsram !in OppValidator.GPU_CUSTOM_MIN_VOLT_10UV..OppValidator.GPU_CUSTOM_MAX_VOLT_10UV) {
-        return "VSRAM is outside range (${Formatters.formatMv(OppValidator.GPU_CUSTOM_MIN_VOLT_10UV)}–${Formatters.formatMv(OppValidator.GPU_CUSTOM_MAX_VOLT_10UV)})."
+      if (roundedVolt < OppValidator.GPU_CUSTOM_MIN_VOLT_10UV) {
+        return "Below lower limit: minimum voltage is ${Formatters.formatMv(OppValidator.GPU_CUSTOM_MIN_VOLT_10UV)}."
+      }
+      if (roundedVolt > OppValidator.GPU_CUSTOM_MAX_VOLT_10UV) {
+        return "Exceeds upper limit: maximum voltage is ${Formatters.formatMv(OppValidator.GPU_CUSTOM_MAX_VOLT_10UV)}."
+      }
+      if (roundedVsram < OppValidator.GPU_CUSTOM_MIN_VOLT_10UV) {
+        return "Below lower limit: minimum VSRAM is ${Formatters.formatMv(OppValidator.GPU_CUSTOM_MIN_VOLT_10UV)}."
+      }
+      if (roundedVsram > OppValidator.GPU_CUSTOM_MAX_VOLT_10UV) {
+        return "Exceeds upper limit: maximum VSRAM is ${Formatters.formatMv(OppValidator.GPU_CUSTOM_MAX_VOLT_10UV)}."
       }
     }
-
-    pushGpuUndo(doc)
 
     val updatedEntries =
       doc.entries.mapIndexed { idx, entry ->
@@ -502,6 +541,12 @@ class OppEditorViewModel : ViewModel() {
       }
     }
 
+    if (mutableEntries == doc.entries) {
+      return null
+    }
+
+    pushGpuUndo(doc)
+
     _uiState.update {
       it.copy(
         gpuDocument = doc.copy(entries = mutableEntries),
@@ -518,9 +563,9 @@ class OppEditorViewModel : ViewModel() {
     vsramDelta10uV: Long,
     sync: Boolean = false,
     syncVsram: Boolean = true,
-  ) {
-    val doc = _uiState.value.gpuDocument ?: return
-    val entry = doc.entries.getOrNull(index) ?: return
+  ): String? {
+    val doc = _uiState.value.gpuDocument ?: return "No GPU file loaded."
+    val entry = doc.entries.getOrNull(index) ?: return "Row not found."
     val newFreq = (entry.freqKhz + freqDeltaKhz).coerceIn(OppValidator.GPU_CUSTOM_MIN_FREQ_KHZ, OppValidator.GPU_CUSTOM_MAX_FREQ_KHZ)
     val newVolt = (entry.volt + voltDelta10uV).coerceIn(OppValidator.GPU_CUSTOM_MIN_VOLT_10UV, OppValidator.GPU_CUSTOM_MAX_VOLT_10UV)
     val newVsram =
@@ -530,7 +575,7 @@ class OppEditorViewModel : ViewModel() {
       } else {
         (entry.vsram + vsramDelta10uV).coerceIn(OppValidator.GPU_CUSTOM_MIN_VOLT_10UV, OppValidator.GPU_CUSTOM_MAX_VOLT_10UV)
       }
-    updateGpuEntry(
+    return updateGpuEntry(
       index = index,
       freqKhz = newFreq,
       volt = newVolt,
@@ -542,9 +587,9 @@ class OppEditorViewModel : ViewModel() {
     )
   }
 
-  fun revertGpuEntry(index: Int) {
-    val doc = _uiState.value.gpuDocument ?: return
-    val target = doc.entries.getOrNull(index) ?: return
+  fun revertGpuEntry(index: Int): String? {
+    val doc = _uiState.value.gpuDocument ?: return "No GPU file loaded."
+    val target = doc.entries.getOrNull(index) ?: return "Row not found."
     val err =
       updateGpuEntry(
         index = index,
@@ -553,32 +598,51 @@ class OppEditorViewModel : ViewModel() {
         vsram = target.origVsram,
         posdiv = target.origPosdiv,
         vaging = target.origVaging,
+        sync = false,
+        syncVsram = false,
       )
     if (err != null) {
       _uiState.update { it.copy(statusMessage = err) }
     }
+    return err
   }
 
-  fun undo() {
-    when (_uiState.value.selectedTab) {
+  fun undo(tab: MainTab = _uiState.value.selectedTab) {
+    when (tab) {
       MainTab.HOME -> Unit
       MainTab.CPU -> {
-        val previous = cpuUndoStack.removeLastOrNull() ?: return
+        val current = _uiState.value.cpuDocument
+        var previous = cpuUndoStack.removeLastOrNull()
+        while (previous != null && current != null && previous.tables == current.tables) {
+          previous = cpuUndoStack.removeLastOrNull()
+        }
+        val targetDoc = previous ?: run {
+          _uiState.update { it.copy(cpuUndoStackSize = cpuUndoStack.size) }
+          return
+        }
         _uiState.update {
           it.copy(
-            cpuDocument = previous,
+            cpuDocument = targetDoc,
             cpuUndoStackSize = cpuUndoStack.size,
-            statusMessage = "Undid last edit",
+            statusMessage = "Undid last CPU edit",
           )
         }
       }
       MainTab.GPU -> {
-        val previous = gpuUndoStack.removeLastOrNull() ?: return
+        val current = _uiState.value.gpuDocument
+        var previous = gpuUndoStack.removeLastOrNull()
+        while (previous != null && current != null && previous.entries == current.entries) {
+          previous = gpuUndoStack.removeLastOrNull()
+        }
+        val targetDoc = previous ?: run {
+          _uiState.update { it.copy(gpuUndoStackSize = gpuUndoStack.size) }
+          return
+        }
         _uiState.update {
           it.copy(
-            gpuDocument = previous,
+            gpuDocument = targetDoc,
             gpuUndoStackSize = gpuUndoStack.size,
-            statusMessage = "Undid last edit",
+            statusMessage = "Undid last GPU edit",
           )
         }
       }
@@ -586,49 +650,56 @@ class OppEditorViewModel : ViewModel() {
     }
   }
 
-  fun requestResetToOriginal() {
-    if ((_uiState.value.document?.modifiedCount ?: 0) > 0) {
-      _uiState.update { it.copy(showResetConfirmDialog = true) }
+  fun requestResetToOriginal(tab: MainTab = _uiState.value.selectedTab) {
+    if ((_uiState.value.documentForTab(tab)?.modifiedCount ?: 0) > 0) {
+      _uiState.update { it.copy(showResetConfirmDialog = true, pendingActionTab = tab) }
     }
   }
 
   fun dismissResetDialog() {
-    _uiState.update { it.copy(showResetConfirmDialog = false) }
+    _uiState.update { it.copy(showResetConfirmDialog = false, pendingActionTab = null) }
   }
 
   fun confirmResetToOriginal() {
-    val current = _uiState.value.document ?: return
+    val targetTab = _uiState.value.pendingActionTab ?: _uiState.value.selectedTab
+    val current = _uiState.value.documentForTab(targetTab) ?: return
     when (current) {
       is OppDocument.CpuMcupmDocument -> {
         val reparsed = McupmParser.parse(current.fileName, current.originalBytes)
         if (reparsed is ParseResult.Success && reparsed.document is OppDocument.CpuMcupmDocument) {
-          pushCpuUndo(current)
+          if (reparsed.document.tables != current.tables) {
+            pushCpuUndo(current)
+          }
           _uiState.update {
             it.copy(
               cpuDocument = reparsed.document,
               cpuUndoStackSize = cpuUndoStack.size,
               showResetConfirmDialog = false,
-              statusMessage = "Reset all rows to original",
+              pendingActionTab = null,
+              statusMessage = "Reset all CPU rows to original",
             )
           }
         } else {
-          _uiState.update { it.copy(showResetConfirmDialog = false) }
+          _uiState.update { it.copy(showResetConfirmDialog = false, pendingActionTab = null) }
         }
       }
       is OppDocument.GpuFreqDocument -> {
         val reparsed = Elf64GpuParser.parse(current.fileName, current.originalBytes)
         if (reparsed is ParseResult.Success && reparsed.document is OppDocument.GpuFreqDocument) {
-          pushGpuUndo(current)
+          if (reparsed.document.entries != current.entries) {
+            pushGpuUndo(current)
+          }
           _uiState.update {
             it.copy(
               gpuDocument = reparsed.document,
               gpuUndoStackSize = gpuUndoStack.size,
               showResetConfirmDialog = false,
-              statusMessage = "Reset all rows to original",
+              pendingActionTab = null,
+              statusMessage = "Reset all GPU rows to original",
             )
           }
         } else {
-          _uiState.update { it.copy(showResetConfirmDialog = false) }
+          _uiState.update { it.copy(showResetConfirmDialog = false, pendingActionTab = null) }
         }
       }
     }
@@ -1021,8 +1092,8 @@ class OppEditorViewModel : ViewModel() {
     }
   }
 
-  fun requestExport() {
-    val doc = _uiState.value.document ?: return
+  fun requestExport(tab: MainTab = _uiState.value.selectedTab) {
+    val doc = _uiState.value.documentForTab(tab) ?: return
     val validation = OppValidator.validateDocument(doc)
     if (!validation.isValid) {
       _uiState.update {
@@ -1039,26 +1110,45 @@ class OppEditorViewModel : ViewModel() {
     _uiState.update {
       it.copy(
         showExportWarningDialog = true,
+        pendingActionTab = tab,
         exportWarnings = validation.warnings,
       )
     }
   }
 
   fun dismissExportWarning() {
-    _uiState.update { it.copy(showExportWarningDialog = false, exportWarnings = emptyList()) }
+    _uiState.update {
+      it.copy(
+        showExportWarningDialog = false,
+        pendingActionTab = null,
+        exportWarnings = emptyList(),
+      )
+    }
   }
 
-  fun suggestedExportFilename(): String {
-    val doc = _uiState.value.document ?: return "opp_mod.bin"
+  fun beginDocumentExport() {
+    _uiState.update {
+      it.copy(
+        showExportWarningDialog = false,
+        exportWarnings = emptyList(),
+      )
+    }
+  }
+
+  fun suggestedExportFilename(tab: MainTab? = null): String {
+    val resolvedTab = tab ?: _uiState.value.pendingActionTab ?: _uiState.value.selectedTab
+    val doc = _uiState.value.documentForTab(resolvedTab) ?: return "opp_mod.bin"
     return Formatters.buildFreqExportFilename(doc)
   }
 
   fun exportToUri(context: Context, uri: Uri) {
-    val doc = _uiState.value.document ?: return
+    val resolvedTab = _uiState.value.pendingActionTab ?: _uiState.value.selectedTab
+    val doc = _uiState.value.documentForTab(resolvedTab) ?: return
     val validation = OppValidator.validateDocument(doc)
     if (!validation.isValid) {
       _uiState.update {
         it.copy(
+          pendingActionTab = null,
           errorDialog =
             ErrorBannerState(
               title = "Validation failed",
@@ -1081,6 +1171,7 @@ class OppEditorViewModel : ViewModel() {
           _uiState.update {
             it.copy(
               isExporting = false,
+              pendingActionTab = null,
               errorDialog =
                 ErrorBannerState(
                   title = "Export verification failed",
@@ -1095,6 +1186,7 @@ class OppEditorViewModel : ViewModel() {
           _uiState.update {
             it.copy(
               isExporting = false,
+              pendingActionTab = null,
               statusMessage =
                 "Exported $exportedName (${Formatters.formatFileSize(bytesToWrite.size.toLong())}, ${doc.modifiedCount} rows patched)",
             )
@@ -1104,6 +1196,7 @@ class OppEditorViewModel : ViewModel() {
           _uiState.update {
             it.copy(
               isExporting = false,
+              pendingActionTab = null,
               errorDialog =
                 ErrorBannerState(
                   title = "Export failed",

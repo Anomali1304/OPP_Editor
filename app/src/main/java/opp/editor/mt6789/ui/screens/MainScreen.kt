@@ -92,6 +92,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -146,13 +147,16 @@ fun MainScreen(
   onDumpMcupmRoot: () -> Unit,
   onPickGpuFile: () -> Unit,
   onSelectCpuCluster: (CpuCluster) -> Unit,
+  onSetCpuSyncEnabled: (Boolean) -> Unit,
   onUpdateCpuEntry: (CpuCluster, Int, Int, Int, Int, Boolean) -> String?,
-  onRevertCpuEntry: (CpuCluster, Int) -> Unit,
+  onRevertCpuEntry: (CpuCluster, Int) -> String?,
+  onSetGpuSyncEnabled: (Boolean) -> Unit,
+  onSetGpuAutoVsramEnabled: (Boolean) -> Unit,
   onUpdateGpuEntry: (Int, Long, Long, Long, Long, Long, Boolean, Boolean) -> String?,
-  onRevertGpuEntry: (Int) -> Unit,
-  onUndo: () -> Unit,
-  onReset: () -> Unit,
-  onExport: () -> Unit,
+  onRevertGpuEntry: (Int) -> String?,
+  onUndo: (MainTab) -> Unit,
+  onReset: (MainTab) -> Unit,
+  onExport: (MainTab) -> Unit,
   onProbeFlashDevice: () -> Unit,
   onSelectFlashPartition: (FlashPartition) -> Unit,
   onSelectFlashSlotTarget: (FlashSlotTarget) -> Unit,
@@ -191,12 +195,13 @@ fun MainScreen(
     }
   }
 
+  val currentSelectedTab by rememberUpdatedState(uiState.selectedTab)
   LaunchedEffect(mainPagerState) {
     snapshotFlow { mainPagerState.settledPage }
       .distinctUntilChanged()
       .collect { page ->
         val settledTab = MainTab.entries.getOrNull(page) ?: return@collect
-        if (settledTab != uiState.selectedTab) {
+        if (settledTab != currentSelectedTab) {
           onSelectTab(settledTab)
         }
       }
@@ -246,13 +251,15 @@ fun MainScreen(
   }
 
   val navigateToTab: (MainTab) -> Unit = { tab ->
-    onSelectTab(tab)
-    scope.launch {
-      mainPagerState.animateScrollToPage(
-        page = tab.ordinal,
-        animationSpec = tween(durationMillis = 180),
-      )
+    if (uiState.selectedTab == tab && mainPagerState.currentPage != tab.ordinal) {
+      scope.launch {
+        mainPagerState.animateScrollToPage(
+          page = tab.ordinal,
+          animationSpec = tween(durationMillis = 180),
+        )
+      }
     }
+    onSelectTab(tab)
   }
 
   BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -302,7 +309,7 @@ fun MainScreen(
               if (useNavigationRail) WindowInsetsSides.End else WindowInsetsSides.Horizontal,
           )
 
-        val activePageTab by remember(mainPagerState) {
+        val activePageTab by remember(mainPagerState, uiState.selectedTab) {
           derivedStateOf {
             MainTab.entries.getOrNull(mainPagerState.currentPage) ?: uiState.selectedTab
           }
@@ -310,7 +317,7 @@ fun MainScreen(
         val isFlasherTab by remember(mainPagerState) {
           derivedStateOf { activePageTab == MainTab.FLASHER }
         }
-        val showEditorToolbar by remember(uiState.cpuDocument, uiState.gpuDocument) {
+        val showEditorToolbar by remember(mainPagerState, uiState.cpuDocument, uiState.gpuDocument) {
           derivedStateOf {
             when (activePageTab) {
               MainTab.CPU -> uiState.cpuDocument != null
@@ -411,6 +418,8 @@ fun MainScreen(
                         CpuOppTabContent(
                           document = cpuDoc,
                           selectedCpuCluster = uiState.selectedCpuCluster,
+                          syncMode = uiState.cpuSyncEnabled,
+                          onSyncModeChange = onSetCpuSyncEnabled,
                           onSelectCpuCluster = onSelectCpuCluster,
                           onUpdateCpuEntry = onUpdateCpuEntry,
                           onRevertCpuEntry = onRevertCpuEntry,
@@ -444,6 +453,10 @@ fun MainScreen(
                       } else {
                         GpuOppTabContent(
                           document = gpuDoc,
+                          syncAll = uiState.gpuSyncEnabled,
+                          onSyncAllChange = onSetGpuSyncEnabled,
+                          autoVsram = uiState.gpuAutoVsramEnabled,
+                          onAutoVsramChange = onSetGpuAutoVsramEnabled,
                           onUpdateGpuEntry = onUpdateGpuEntry,
                           onRevertGpuEntry = onRevertGpuEntry,
                         )
@@ -533,20 +546,26 @@ fun MainScreen(
                 scaleOut(tween(durationMillis = 120), targetScale = 0.94f),
           ) {
             val canUndo =
-              if (activePageTab == MainTab.CPU) uiState.cpuUndoStackSize > 0
-              else uiState.gpuUndoStackSize > 0
+              when (activePageTab) {
+                MainTab.CPU -> uiState.cpuUndoStackSize > 0
+                MainTab.GPU -> uiState.gpuUndoStackSize > 0
+                else -> false
+              }
             val canReset =
-              if (activePageTab == MainTab.CPU) (uiState.cpuDocument?.modifiedCount ?: 0) > 0
-              else (uiState.gpuDocument?.modifiedCount ?: 0) > 0
+              when (activePageTab) {
+                MainTab.CPU -> (uiState.cpuDocument?.modifiedCount ?: 0) > 0
+                MainTab.GPU -> (uiState.gpuDocument?.modifiedCount ?: 0) > 0
+                else -> false
+              }
             FloatingEditorActionPill(
               canUndo = canUndo,
               canReset = canReset,
               onOpenFile = {
                 if (activePageTab == MainTab.CPU) onPickCpuFile() else onPickGpuFile()
               },
-              onUndo = onUndo,
-              onReset = onReset,
-              onExport = onExport,
+              onUndo = { onUndo(activePageTab) },
+              onReset = { onReset(activePageTab) },
+              onExport = { onExport(activePageTab) },
             )
           }
 

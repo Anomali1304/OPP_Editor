@@ -73,6 +73,8 @@ fun OppEditorApp(
       ) { uri ->
         if (uri != null) {
           viewModel.exportToUri(context, uri)
+        } else {
+          viewModel.dismissExportWarning()
         }
       }
 
@@ -96,8 +98,11 @@ fun OppEditorApp(
         onDumpMcupmRoot = viewModel::dumpMcupmFromRoot,
         onPickGpuFile = { openGpuLauncher.launch(arrayOf("*/*")) },
         onSelectCpuCluster = viewModel::selectCpuCluster,
+        onSetCpuSyncEnabled = viewModel::setCpuSyncEnabled,
         onUpdateCpuEntry = viewModel::updateCpuEntry,
         onRevertCpuEntry = viewModel::revertCpuEntry,
+        onSetGpuSyncEnabled = viewModel::setGpuSyncEnabled,
+        onSetGpuAutoVsramEnabled = viewModel::setGpuAutoVsramEnabled,
         onUpdateGpuEntry = { index, freqKhz, volt, vsram, posdiv, vaging, syncFreq, syncVsram ->
           viewModel.updateGpuEntry(index, freqKhz, volt, vsram, posdiv, vaging, syncFreq, syncVsram)
         },
@@ -140,24 +145,25 @@ fun OppEditorApp(
       }
     }
 
-    val activeDoc = uiState.document
-    if (uiState.showExportWarningDialog && activeDoc != null) {
+    val actionDoc = uiState.activeActionDocument
+    if (uiState.showExportWarningDialog && actionDoc != null) {
       ExportWarningDialog(
         suggestedFilename = viewModel.suggestedExportFilename(),
-        targetType = activeDoc.targetType,
-        modifiedRows = activeDoc.modifiedCount,
+        targetType = actionDoc.targetType,
+        modifiedRows = actionDoc.modifiedCount,
         warnings = uiState.exportWarnings,
         onConfirm = {
-          viewModel.dismissExportWarning()
-          createExportLauncher.launch(viewModel.suggestedExportFilename())
+          val suggested = viewModel.suggestedExportFilename()
+          viewModel.beginDocumentExport()
+          createExportLauncher.launch(suggested)
         },
         onDismiss = viewModel::dismissExportWarning,
       )
     }
 
-    if (uiState.showResetConfirmDialog && activeDoc != null) {
+    if (uiState.showResetConfirmDialog && actionDoc != null) {
       ResetConfirmDialog(
-        modifiedCount = activeDoc.modifiedCount,
+        modifiedCount = actionDoc.modifiedCount,
         onConfirm = viewModel::confirmResetToOriginal,
         onDismiss = viewModel::dismissResetDialog,
       )

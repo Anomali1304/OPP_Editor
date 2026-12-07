@@ -1,13 +1,20 @@
 package opp.editor.mt6789.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -17,10 +24,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -42,7 +49,9 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -58,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
+import kotlinx.coroutines.delay
 import opp.editor.mt6789.binary.McupmCodec
 import opp.editor.mt6789.binary.OppValidator
 import opp.editor.mt6789.model.CpuCluster
@@ -84,18 +94,36 @@ private data class GpuQuickEditTarget(
 fun CpuOppTabContent(
   document: OppDocument.CpuMcupmDocument,
   selectedCpuCluster: CpuCluster,
+  syncMode: Boolean,
+  onSyncModeChange: (Boolean) -> Unit,
   onSelectCpuCluster: (CpuCluster) -> Unit,
   onUpdateCpuEntry: (CpuCluster, Int, Int, Int, Int, Boolean) -> String?,
-  onRevertCpuEntry: (CpuCluster, Int) -> Unit,
+  onRevertCpuEntry: (CpuCluster, Int) -> String?,
 ) {
   val activeTable =
     document.tables.firstOrNull { it.cluster == selectedCpuCluster } ?: document.tables.first()
   val selectedIndex =
     document.tables.indexOfFirst { it.cluster == selectedCpuCluster }.coerceAtLeast(0)
-  var syncMode by remember(selectedCpuCluster) { mutableStateOf(false) }
   var quickEditTarget by remember { mutableStateOf<CpuQuickEditTarget?>(null) }
-  val listStates = remember { CpuCluster.entries.associateWith { LazyListState() } }
-  val activeListState = listStates.getValue(activeTable.cluster)
+  val listState = rememberLazyListState()
+
+  var limitWarning by remember { mutableStateOf<String?>(null) }
+  var limitWarningTick by remember { mutableIntStateOf(0) }
+  fun showLimitWarning(message: String) {
+    limitWarning = message
+    limitWarningTick++
+  }
+  LaunchedEffect(limitWarningTick) {
+    if (limitWarningTick > 0) {
+      delay(2200)
+      limitWarning = null
+    }
+  }
+
+  val minFreq = OppValidator.getMinFreqMhz(activeTable)
+  val maxFreq = OppValidator.getMaxFreqMhz(activeTable.cluster)
+  val minVolt = OppValidator.getMinVolt10uV(activeTable)
+  val maxVolt = OppValidator.MAX_CPU_VOLT_10UV
 
   Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
     Column(modifier = Modifier.widthIn(max = 720.dp).fillMaxSize()) {
@@ -121,7 +149,6 @@ fun CpuOppTabContent(
       }
 
       val visibleRows = activeTable.visibleEntries
-      val maxFreq = OppValidator.getMaxFreqMhz(activeTable.cluster)
 
       Column(
         modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
@@ -131,7 +158,7 @@ fun CpuOppTabContent(
           title = "Sync OPPs",
           subtitle = if (syncMode) "Shift other OPPs proportionally" else "Edit a single OPP only",
           checked = syncMode,
-          onToggle = { syncMode = it },
+          onToggle = onSyncModeChange,
           icon = Icons.Rounded.Sync,
           testTag = "cpu_inline_sync_switch_${activeTable.cluster.name.lowercase()}",
         )
@@ -144,71 +171,156 @@ fun CpuOppTabContent(
 
       HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
 
-      LazyColumn(
-        state = activeListState,
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 156.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = Modifier.weight(1f).fillMaxWidth(),
-      ) {
-        items(
-          items = visibleRows,
-          key = { "${activeTable.cluster.name}_${it.index}" },
-        ) { entry ->
-          val origDecoded = remember(entry.originalWord0) { McupmCodec.decodeWord0(entry.originalWord0) }
-          CpuOppCard(
-            index = entry.index,
-            freqMhz = entry.freqMhz,
-            volt10uV = entry.volt,
-            origFreqMhz = origDecoded.freqMhz,
-            origVolt10uV = origDecoded.volt,
-            isModified = entry.isModified,
-            testTag = "cpu_row_${entry.index}",
-            onRevert = { onRevertCpuEntry(activeTable.cluster, entry.index) },
-            onFreqTap = {
-              quickEditTarget =
-                CpuQuickEditTarget(
-                  index = entry.index,
-                  field = CpuField.FREQ,
-                  initialValue = entry.freqMhz.toString(),
-                )
-            },
-            onVoltTap = {
-              quickEditTarget =
-                CpuQuickEditTarget(
-                  index = entry.index,
-                  field = CpuField.VOLT,
-                  initialValue = Formatters.formatMvValue(entry.volt),
-                )
-            },
-            onFreqDelta = { deltaMhz ->
-              val newFreq =
-                (entry.freqMhz + deltaMhz).coerceIn(OppValidator.MIN_CPU_FREQ_MHZ, maxFreq)
-              onUpdateCpuEntry(
-                activeTable.cluster,
-                entry.index,
-                newFreq,
-                entry.volt,
-                entry.posdiv,
-                syncMode,
-              )
-            },
-            onVoltDelta = { delta10uV ->
-              val newVolt =
-                (entry.volt + delta10uV).coerceIn(
-                  OppValidator.MIN_CPU_VOLT_10UV,
-                  OppValidator.MAX_CPU_VOLT_10UV,
-                )
-              onUpdateCpuEntry(
-                activeTable.cluster,
-                entry.index,
-                entry.freqMhz,
-                newVolt,
-                entry.posdiv,
-                syncMode,
-              )
-            },
-          )
+      Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+        LazyColumn(
+          state = listState,
+          contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 156.dp),
+          verticalArrangement = Arrangement.spacedBy(10.dp),
+          modifier = Modifier.fillMaxSize(),
+        ) {
+          items(
+            items = visibleRows,
+            key = { it.index },
+          ) { entry ->
+            val origDecoded = remember(entry.originalWord0) { McupmCodec.decodeWord0(entry.originalWord0) }
+            CpuOppCard(
+              index = entry.index,
+              freqMhz = entry.freqMhz,
+              volt10uV = entry.volt,
+              origFreqMhz = origDecoded.freqMhz,
+              origVolt10uV = origDecoded.volt,
+              isModified = entry.isModified,
+              testTag = "cpu_row_${entry.index}",
+              onRevert = {
+                val err = onRevertCpuEntry(activeTable.cluster, entry.index)
+                if (err != null) showLimitWarning(err)
+              },
+              onFreqTap = {
+                quickEditTarget =
+                  CpuQuickEditTarget(
+                    index = entry.index,
+                    field = CpuField.FREQ,
+                    initialValue = entry.freqMhz.toString(),
+                  )
+              },
+              onVoltTap = {
+                quickEditTarget =
+                  CpuQuickEditTarget(
+                    index = entry.index,
+                    field = CpuField.VOLT,
+                    initialValue = Formatters.formatMvValue(entry.volt),
+                  )
+              },
+              onFreqDelta = { deltaMhz ->
+                val rawTarget = entry.freqMhz + deltaMhz
+                when {
+                  rawTarget < minFreq -> {
+                    if (entry.freqMhz > minFreq) {
+                      val err =
+                        onUpdateCpuEntry(
+                          activeTable.cluster,
+                          entry.index,
+                          minFreq,
+                          entry.volt,
+                          entry.posdiv,
+                          syncMode,
+                        )
+                      showLimitWarning(err ?: "Reached lower limit: stock bottom OPP is $minFreq MHz.")
+                    } else {
+                      showLimitWarning("Lower limit: stock bottom OPP is $minFreq MHz.")
+                    }
+                  }
+                  rawTarget > maxFreq -> {
+                    if (entry.freqMhz < maxFreq) {
+                      val err =
+                        onUpdateCpuEntry(
+                          activeTable.cluster,
+                          entry.index,
+                          maxFreq,
+                          entry.volt,
+                          entry.posdiv,
+                          syncMode,
+                        )
+                      showLimitWarning(err ?: "Reached upper limit: maximum is $maxFreq MHz.")
+                    } else {
+                      showLimitWarning("Upper limit: maximum is $maxFreq MHz.")
+                    }
+                  }
+                  else -> {
+                    val err =
+                      onUpdateCpuEntry(
+                        activeTable.cluster,
+                        entry.index,
+                        rawTarget,
+                        entry.volt,
+                        entry.posdiv,
+                        syncMode,
+                      )
+                    if (err != null) showLimitWarning(err)
+                  }
+                }
+              },
+              onVoltDelta = { delta10uV ->
+                val rawTarget = entry.volt + delta10uV
+                when {
+                  rawTarget < minVolt -> {
+                    if (entry.volt > minVolt) {
+                      val err =
+                        onUpdateCpuEntry(
+                          activeTable.cluster,
+                          entry.index,
+                          entry.freqMhz,
+                          minVolt,
+                          entry.posdiv,
+                          syncMode,
+                        )
+                      showLimitWarning(
+                        err ?: "Reached lower limit: stock bottom voltage is ${Formatters.formatMv(minVolt)}.",
+                      )
+                    } else {
+                      showLimitWarning(
+                        "Lower limit: stock bottom voltage is ${Formatters.formatMv(minVolt)}.",
+                      )
+                    }
+                  }
+                  rawTarget > maxVolt -> {
+                    if (entry.volt < maxVolt) {
+                      val err =
+                        onUpdateCpuEntry(
+                          activeTable.cluster,
+                          entry.index,
+                          entry.freqMhz,
+                          maxVolt,
+                          entry.posdiv,
+                          syncMode,
+                        )
+                      showLimitWarning(err ?: "Reached upper limit: maximum voltage is ${Formatters.formatMv(maxVolt)}.")
+                    } else {
+                      showLimitWarning("Upper limit: maximum voltage is ${Formatters.formatMv(maxVolt)}.")
+                    }
+                  }
+                  else -> {
+                    val err =
+                      onUpdateCpuEntry(
+                        activeTable.cluster,
+                        entry.index,
+                        entry.freqMhz,
+                        rawTarget,
+                        entry.posdiv,
+                        syncMode,
+                      )
+                    if (err != null) showLimitWarning(err)
+                  }
+                }
+              },
+            )
+          }
         }
+
+        LimitWarningBanner(
+          message = limitWarning,
+          modifier = Modifier.align(Alignment.TopCenter).padding(horizontal = 16.dp, vertical = 8.dp),
+        )
       }
     }
   }
@@ -216,54 +328,125 @@ fun CpuOppTabContent(
   quickEditTarget?.let { target ->
     val entry = activeTable.visibleEntries.firstOrNull { it.index == target.index }
     if (entry != null) {
+      val origDecoded = remember(entry.originalWord0) { McupmCodec.decodeWord0(entry.originalWord0) }
       when (target.field) {
         CpuField.FREQ -> {
+          val freqChanged = entry.freqMhz != origDecoded.freqMhz
+          val hasReset = freqChanged || entry.isModified
           QuickValueEditDialog(
             title = "Edit Frequency",
-            subtitle = "${activeTable.cluster.shortTitle} OPP #${target.index.toString().padStart(2, '0')}",
+            subtitle = "${activeTable.cluster.shortTitle} OPP #${target.index.toString().padStart(2, '0')} · $minFreq–$maxFreq MHz",
             initialValue = target.initialValue,
             unit = "MHz",
             quickDeltas = listOf(-50.0 to "-50", 50.0 to "+50", -100.0 to "-100", 100.0 to "+100"),
-            onConfirm = { typed ->
-              val parsedMhz = typed.toIntOrNull()
-              if (parsedMhz != null) {
-                onUpdateCpuEntry(
-                  activeTable.cluster,
-                  target.index,
-                  parsedMhz,
-                  entry.volt,
-                  entry.posdiv,
-                  syncMode,
-                )
+            originalValueLabel =
+              if (freqChanged) "${origDecoded.freqMhz} MHz"
+              else "${origDecoded.freqMhz} MHz · ${Formatters.formatMv(origDecoded.volt)}",
+            resetLabel = if (freqChanged) "Reset" else "Reset OPP",
+            onReset =
+              if (hasReset) {
+                {
+                  if (freqChanged) {
+                    onUpdateCpuEntry(
+                      activeTable.cluster,
+                      target.index,
+                      origDecoded.freqMhz,
+                      entry.volt,
+                      entry.posdiv,
+                      false,
+                    )
+                  } else {
+                    onRevertCpuEntry(activeTable.cluster, target.index)
+                  }
+                }
+              } else {
+                null
+              },
+            validateInput = { typed ->
+              val parsed = typed.toIntOrNull() ?: return@QuickValueEditDialog "Enter a valid frequency in MHz."
+              when {
+                parsed < minFreq -> "Below lower limit: stock bottom OPP is $minFreq MHz."
+                parsed > maxFreq -> "Exceeds upper limit: maximum is $maxFreq MHz."
+                !syncMode ->
+                  OppValidator.validateCpuEdit(
+                    activeTable,
+                    target.index,
+                    parsed,
+                    entry.volt,
+                    entry.posdiv,
+                  ).errorMessage
+                else -> null
               }
-              quickEditTarget = null
+            },
+            onConfirm = { typed ->
+              val parsedMhz = typed.toIntOrNull() ?: return@QuickValueEditDialog "Enter a valid frequency in MHz."
+              onUpdateCpuEntry(
+                activeTable.cluster,
+                target.index,
+                parsedMhz,
+                entry.volt,
+                entry.posdiv,
+                syncMode,
+              )
             },
             onDismiss = { quickEditTarget = null },
           )
         }
         CpuField.VOLT -> {
+          val voltChanged = entry.volt != origDecoded.volt
+          val hasReset = voltChanged || entry.isModified
           QuickValueEditDialog(
             title = "Edit Voltage",
-            subtitle = "${activeTable.cluster.shortTitle} OPP #${target.index.toString().padStart(2, '0')}",
+            subtitle = "${activeTable.cluster.shortTitle} OPP #${target.index.toString().padStart(2, '0')} · ${Formatters.formatMv(minVolt)}–${Formatters.formatMv(maxVolt)}",
             initialValue = target.initialValue,
             unit = "mV",
             isDecimal = true,
             stepNote = "Voltage will be rounded to the nearest 6.25 mV step.",
             quickDeltas = listOf(-12.5 to "-12.5", 12.5 to "+12.5", -25.0 to "-25", 25.0 to "+25"),
-            onConfirm = { typed ->
-              val parsedMv = typed.toDoubleOrNull()
-              if (parsedMv != null) {
-                val volt10uV = (parsedMv * 100.0).roundToInt()
-                onUpdateCpuEntry(
-                  activeTable.cluster,
-                  target.index,
-                  entry.freqMhz,
-                  volt10uV,
-                  entry.posdiv,
-                  syncMode,
-                )
+            originalValueLabel =
+              if (voltChanged) Formatters.formatMv(origDecoded.volt)
+              else "${origDecoded.freqMhz} MHz · ${Formatters.formatMv(origDecoded.volt)}",
+            resetLabel = if (voltChanged) "Reset" else "Reset OPP",
+            onReset =
+              if (hasReset) {
+                {
+                  if (voltChanged) {
+                    onUpdateCpuEntry(
+                      activeTable.cluster,
+                      target.index,
+                      entry.freqMhz,
+                      origDecoded.volt,
+                      entry.posdiv,
+                      false,
+                    )
+                  } else {
+                    onRevertCpuEntry(activeTable.cluster, target.index)
+                  }
+                }
+              } else {
+                null
+              },
+            validateInput = { typed ->
+              val raw10uV = Formatters.parseMvTo10uV(typed)?.toInt()
+                ?: return@QuickValueEditDialog "Enter a valid voltage in mV."
+              val rounded = OppValidator.roundVoltStep(raw10uV)
+              when {
+                rounded < minVolt -> "Below lower limit: stock bottom voltage is ${Formatters.formatMv(minVolt)}."
+                rounded > maxVolt -> "Exceeds upper limit: maximum voltage is ${Formatters.formatMv(maxVolt)}."
+                else -> null
               }
-              quickEditTarget = null
+            },
+            onConfirm = { typed ->
+              val parsedMv = typed.toDoubleOrNull() ?: return@QuickValueEditDialog "Enter a valid voltage in mV."
+              val volt10uV = (parsedMv * 100.0).roundToInt()
+              onUpdateCpuEntry(
+                activeTable.cluster,
+                target.index,
+                entry.freqMhz,
+                volt10uV,
+                entry.posdiv,
+                syncMode,
+              )
             },
             onDismiss = { quickEditTarget = null },
           )
@@ -278,13 +461,33 @@ fun CpuOppTabContent(
 @Composable
 fun GpuOppTabContent(
   document: OppDocument.GpuFreqDocument,
+  syncAll: Boolean,
+  onSyncAllChange: (Boolean) -> Unit,
+  autoVsram: Boolean,
+  onAutoVsramChange: (Boolean) -> Unit,
   onUpdateGpuEntry: (Int, Long, Long, Long, Long, Long, Boolean, Boolean) -> String?,
-  onRevertGpuEntry: (Int) -> Unit,
+  onRevertGpuEntry: (Int) -> String?,
 ) {
   val listState = rememberLazyListState()
-  var syncAll by remember { mutableStateOf(false) }
-  var autoVsram by remember { mutableStateOf(true) }
   var quickEditTarget by remember { mutableStateOf<GpuQuickEditTarget?>(null) }
+
+  var limitWarning by remember { mutableStateOf<String?>(null) }
+  var limitWarningTick by remember { mutableIntStateOf(0) }
+  fun showLimitWarning(message: String) {
+    limitWarning = message
+    limitWarningTick++
+  }
+  LaunchedEffect(limitWarningTick) {
+    if (limitWarningTick > 0) {
+      delay(2200)
+      limitWarning = null
+    }
+  }
+
+  val minFreqKhz = OppValidator.GPU_CUSTOM_MIN_FREQ_KHZ
+  val maxFreqKhz = OppValidator.GPU_CUSTOM_MAX_FREQ_KHZ
+  val minVolt10uV = OppValidator.GPU_CUSTOM_MIN_VOLT_10UV
+  val maxVolt10uV = OppValidator.GPU_CUSTOM_MAX_VOLT_10UV
 
   Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
     Column(modifier = Modifier.widthIn(max = 720.dp).fillMaxSize()) {
@@ -300,7 +503,7 @@ fun GpuOppTabContent(
             title = "Sync OPPs",
             icon = Icons.Rounded.Sync,
             checked = syncAll,
-            onToggle = { syncAll = it },
+            onToggle = onSyncAllChange,
             testTag = "gpu_sync_freq_switch",
             modifier = Modifier.weight(1f),
           )
@@ -308,7 +511,7 @@ fun GpuOppTabContent(
             title = "Auto VSRAM",
             icon = Icons.Rounded.FlashOn,
             checked = autoVsram,
-            onToggle = { autoVsram = it },
+            onToggle = onAutoVsramChange,
             testTag = "gpu_sync_vsram_switch",
             modifier = Modifier.weight(1f),
           )
@@ -322,120 +525,245 @@ fun GpuOppTabContent(
 
       HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
 
-      LazyColumn(
-        state = listState,
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 156.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = Modifier.weight(1f).fillMaxWidth(),
-      ) {
-        itemsIndexed(
-          items = document.entries,
-          key = { _, item -> "gpu_${item.index}" },
-        ) { idx, entry ->
-        val nextRowVolt = document.entries.getOrNull(idx + 1)?.volt
-        val warnings =
-          remember(entry, nextRowVolt) {
-            OppValidator.collectGpuEntryWarnings(entry, nextRowVolt)
-          }
-        val showWarning = warnings.isNotEmpty() && (entry.isModified || entry.vsram < entry.volt)
-
-        GpuOppCard(
-          index = entry.index,
-          freqKhz = entry.freqKhz,
-          volt10uV = entry.volt,
-          vsram10uV = entry.vsram,
-          origFreqKhz = entry.origFreqKhz,
-          origVolt10uV = entry.origVolt,
-          origVsram10uV = entry.origVsram,
-          isModified = entry.isModified,
-          hasWarning = showWarning,
-          testTag = "gpu_row_${entry.index}",
-          onRevert = { onRevertGpuEntry(entry.index) },
-          onFreqTap = {
-            quickEditTarget =
-              GpuQuickEditTarget(
-                index = entry.index,
-                field = GpuField.FREQ,
-                initialValue = Formatters.formatMhzValueFromKhz(entry.freqKhz),
-              )
-          },
-          onVoltTap = {
-            quickEditTarget =
-              GpuQuickEditTarget(
-                index = entry.index,
-                field = GpuField.VOLT,
-                initialValue = Formatters.formatMvValue(entry.volt),
-              )
-          },
-          onVsramTap = {
-            quickEditTarget =
-              GpuQuickEditTarget(
-                index = entry.index,
-                field = GpuField.VSRAM,
-                initialValue = Formatters.formatMvValue(entry.vsram),
-              )
-          },
-          onFreqDelta = { deltaKhz ->
-            val newFreqKhz =
-              (entry.freqKhz + deltaKhz).coerceIn(
-                OppValidator.GPU_CUSTOM_MIN_FREQ_KHZ,
-                OppValidator.GPU_CUSTOM_MAX_FREQ_KHZ,
-              )
-            onUpdateGpuEntry(
-              entry.index,
-              newFreqKhz,
-              entry.volt,
-              entry.vsram,
-              entry.posdiv,
-              entry.vaging,
-              syncAll,
-              autoVsram,
-            )
-          },
-          onVoltDelta = { delta10uV ->
-            val newVolt =
-              (entry.volt + delta10uV).coerceIn(
-                OppValidator.GPU_CUSTOM_MIN_VOLT_10UV,
-                OppValidator.GPU_CUSTOM_MAX_VOLT_10UV,
-              )
-            val newVsram =
-              if (autoVsram) {
-                maxOf(entry.vsram + delta10uV, maxOf(newVolt, 75_000L))
-                  .coerceIn(OppValidator.GPU_CUSTOM_MIN_VOLT_10UV, OppValidator.GPU_CUSTOM_MAX_VOLT_10UV)
-              } else {
-                entry.vsram
+      Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+        LazyColumn(
+          state = listState,
+          contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 156.dp),
+          verticalArrangement = Arrangement.spacedBy(10.dp),
+          modifier = Modifier.fillMaxSize(),
+        ) {
+          itemsIndexed(
+            items = document.entries,
+            key = { _, item -> "gpu_${item.index}" },
+          ) { idx, entry ->
+            val nextRowVolt = document.entries.getOrNull(idx + 1)?.volt
+            val warnings =
+              remember(entry, nextRowVolt) {
+                OppValidator.collectGpuEntryWarnings(entry, nextRowVolt)
               }
-            onUpdateGpuEntry(
-              entry.index,
-              entry.freqKhz,
-              newVolt,
-              newVsram,
-              entry.posdiv,
-              entry.vaging,
-              syncAll,
-              autoVsram,
+            val showWarning = warnings.isNotEmpty() && (entry.isModified || entry.vsram < entry.volt)
+
+            GpuOppCard(
+              index = entry.index,
+              freqKhz = entry.freqKhz,
+              volt10uV = entry.volt,
+              vsram10uV = entry.vsram,
+              origFreqKhz = entry.origFreqKhz,
+              origVolt10uV = entry.origVolt,
+              origVsram10uV = entry.origVsram,
+              isModified = entry.isModified,
+              hasWarning = showWarning,
+              testTag = "gpu_row_${entry.index}",
+              onRevert = {
+                val err = onRevertGpuEntry(entry.index)
+                if (err != null) showLimitWarning(err)
+              },
+              onFreqTap = {
+                quickEditTarget =
+                  GpuQuickEditTarget(
+                    index = entry.index,
+                    field = GpuField.FREQ,
+                    initialValue = Formatters.formatMhzValueFromKhz(entry.freqKhz),
+                  )
+              },
+              onVoltTap = {
+                quickEditTarget =
+                  GpuQuickEditTarget(
+                    index = entry.index,
+                    field = GpuField.VOLT,
+                    initialValue = Formatters.formatMvValue(entry.volt),
+                  )
+              },
+              onVsramTap = {
+                quickEditTarget =
+                  GpuQuickEditTarget(
+                    index = entry.index,
+                    field = GpuField.VSRAM,
+                    initialValue = Formatters.formatMvValue(entry.vsram),
+                  )
+              },
+              onFreqDelta = { deltaKhz ->
+                val rawTarget = entry.freqKhz + deltaKhz
+                when {
+                  rawTarget < minFreqKhz -> {
+                    if (entry.freqKhz > minFreqKhz) {
+                      val err =
+                        onUpdateGpuEntry(
+                          entry.index,
+                          minFreqKhz,
+                          entry.volt,
+                          entry.vsram,
+                          entry.posdiv,
+                          entry.vaging,
+                          syncAll,
+                          autoVsram,
+                        )
+                      showLimitWarning(err ?: "Reached lower limit: minimum is ${Formatters.formatKhzToMhz(minFreqKhz)}.")
+                    } else {
+                      showLimitWarning("Lower limit: minimum is ${Formatters.formatKhzToMhz(minFreqKhz)}.")
+                    }
+                  }
+                  rawTarget > maxFreqKhz -> {
+                    if (entry.freqKhz < maxFreqKhz) {
+                      val err =
+                        onUpdateGpuEntry(
+                          entry.index,
+                          maxFreqKhz,
+                          entry.volt,
+                          entry.vsram,
+                          entry.posdiv,
+                          entry.vaging,
+                          syncAll,
+                          autoVsram,
+                        )
+                      showLimitWarning(err ?: "Reached upper limit: maximum is ${Formatters.formatKhzToMhz(maxFreqKhz)}.")
+                    } else {
+                      showLimitWarning("Upper limit: maximum is ${Formatters.formatKhzToMhz(maxFreqKhz)}.")
+                    }
+                  }
+                  else -> {
+                    val err =
+                      onUpdateGpuEntry(
+                        entry.index,
+                        rawTarget,
+                        entry.volt,
+                        entry.vsram,
+                        entry.posdiv,
+                        entry.vaging,
+                        syncAll,
+                        autoVsram,
+                      )
+                    if (err != null) showLimitWarning(err)
+                  }
+                }
+              },
+              onVoltDelta = { delta10uV ->
+                val rawTarget = entry.volt + delta10uV
+                val targetVolt = rawTarget.coerceIn(minVolt10uV, maxVolt10uV)
+                val newVsram =
+                  if (autoVsram) {
+                    maxOf(entry.vsram + (targetVolt - entry.volt), maxOf(targetVolt, 75_000L))
+                      .coerceIn(minVolt10uV, maxVolt10uV)
+                  } else {
+                    entry.vsram
+                  }
+                when {
+                  rawTarget < minVolt10uV -> {
+                    if (entry.volt > minVolt10uV) {
+                      val err =
+                        onUpdateGpuEntry(
+                          entry.index,
+                          entry.freqKhz,
+                          minVolt10uV,
+                          newVsram,
+                          entry.posdiv,
+                          entry.vaging,
+                          syncAll,
+                          autoVsram,
+                        )
+                      showLimitWarning(err ?: "Reached lower limit: minimum voltage is ${Formatters.formatMv(minVolt10uV)}.")
+                    } else {
+                      showLimitWarning("Lower limit: minimum voltage is ${Formatters.formatMv(minVolt10uV)}.")
+                    }
+                  }
+                  rawTarget > maxVolt10uV -> {
+                    if (entry.volt < maxVolt10uV) {
+                      val err =
+                        onUpdateGpuEntry(
+                          entry.index,
+                          entry.freqKhz,
+                          maxVolt10uV,
+                          newVsram,
+                          entry.posdiv,
+                          entry.vaging,
+                          syncAll,
+                          autoVsram,
+                        )
+                      showLimitWarning(err ?: "Reached upper limit: maximum voltage is ${Formatters.formatMv(maxVolt10uV)}.")
+                    } else {
+                      showLimitWarning("Upper limit: maximum voltage is ${Formatters.formatMv(maxVolt10uV)}.")
+                    }
+                  }
+                  else -> {
+                    val err =
+                      onUpdateGpuEntry(
+                        entry.index,
+                        entry.freqKhz,
+                        targetVolt,
+                        newVsram,
+                        entry.posdiv,
+                        entry.vaging,
+                        syncAll,
+                        autoVsram,
+                      )
+                    if (err != null) showLimitWarning(err)
+                  }
+                }
+              },
+              onVsramDelta = { delta10uV ->
+                val rawTarget = entry.vsram + delta10uV
+                when {
+                  rawTarget < minVolt10uV -> {
+                    if (entry.vsram > minVolt10uV) {
+                      val err =
+                        onUpdateGpuEntry(
+                          entry.index,
+                          entry.freqKhz,
+                          entry.volt,
+                          minVolt10uV,
+                          entry.posdiv,
+                          entry.vaging,
+                          syncAll,
+                          false,
+                        )
+                      showLimitWarning(err ?: "Reached lower limit: minimum VSRAM is ${Formatters.formatMv(minVolt10uV)}.")
+                    } else {
+                      showLimitWarning("Lower limit: minimum VSRAM is ${Formatters.formatMv(minVolt10uV)}.")
+                    }
+                  }
+                  rawTarget > maxVolt10uV -> {
+                    if (entry.vsram < maxVolt10uV) {
+                      val err =
+                        onUpdateGpuEntry(
+                          entry.index,
+                          entry.freqKhz,
+                          entry.volt,
+                          maxVolt10uV,
+                          entry.posdiv,
+                          entry.vaging,
+                          syncAll,
+                          false,
+                        )
+                      showLimitWarning(err ?: "Reached upper limit: maximum VSRAM is ${Formatters.formatMv(maxVolt10uV)}.")
+                    } else {
+                      showLimitWarning("Upper limit: maximum VSRAM is ${Formatters.formatMv(maxVolt10uV)}.")
+                    }
+                  }
+                  else -> {
+                    val err =
+                      onUpdateGpuEntry(
+                        entry.index,
+                        entry.freqKhz,
+                        entry.volt,
+                        rawTarget,
+                        entry.posdiv,
+                        entry.vaging,
+                        syncAll,
+                        false,
+                      )
+                    if (err != null) showLimitWarning(err)
+                  }
+                }
+              },
             )
-          },
-          onVsramDelta = { delta10uV ->
-            val newVsram =
-              (entry.vsram + delta10uV).coerceIn(
-                OppValidator.GPU_CUSTOM_MIN_VOLT_10UV,
-                OppValidator.GPU_CUSTOM_MAX_VOLT_10UV,
-              )
-            onUpdateGpuEntry(
-              entry.index,
-              entry.freqKhz,
-              entry.volt,
-              newVsram,
-              entry.posdiv,
-              entry.vaging,
-              syncAll,
-              false,
-            )
-          },
+          }
+        }
+
+        LimitWarningBanner(
+          message = limitWarning,
+          modifier = Modifier.align(Alignment.TopCenter).padding(horizontal = 16.dp, vertical = 8.dp),
         )
       }
-    }
     }
   }
 
@@ -444,94 +772,213 @@ fun GpuOppTabContent(
     if (entry != null) {
       when (target.field) {
         GpuField.FREQ -> {
+          val freqChanged = entry.freqKhz != entry.origFreqKhz
+          val hasReset = freqChanged || entry.isModified
           QuickValueEditDialog(
             title = "Edit GPU Frequency",
-            subtitle = "GPU OPP #${target.index.toString().padStart(2, '0')}",
+            subtitle = "GPU OPP #${target.index.toString().padStart(2, '0')} · ${Formatters.formatMhzValueFromKhz(minFreqKhz)}–${Formatters.formatMhzValueFromKhz(maxFreqKhz)} MHz",
             initialValue = target.initialValue,
             unit = "MHz",
+            isDecimal = true,
             quickDeltas = listOf(-50.0 to "-50", 50.0 to "+50", -100.0 to "-100", 100.0 to "+100"),
-            onConfirm = { typed ->
-              val parsedMhz = typed.toDoubleOrNull()
-              if (parsedMhz != null) {
-                val newKhz = (parsedMhz * 1000.0).roundToLong()
-                onUpdateGpuEntry(
-                  target.index,
-                  newKhz,
-                  entry.volt,
-                  entry.vsram,
-                  entry.posdiv,
-                  entry.vaging,
-                  syncAll,
-                  autoVsram,
-                )
+            originalValueLabel =
+              if (freqChanged) Formatters.formatKhzToMhz(entry.origFreqKhz)
+              else "${Formatters.formatKhzToMhz(entry.origFreqKhz)} · ${Formatters.formatMv(entry.origVolt)}",
+            resetLabel = if (freqChanged) "Reset" else "Reset OPP",
+            onReset =
+              if (hasReset) {
+                {
+                  if (freqChanged) {
+                    onUpdateGpuEntry(
+                      target.index,
+                      entry.origFreqKhz,
+                      entry.volt,
+                      entry.vsram,
+                      entry.posdiv,
+                      entry.vaging,
+                      false,
+                      false,
+                    )
+                  } else {
+                    onRevertGpuEntry(target.index)
+                  }
+                }
+              } else {
+                null
+              },
+            validateInput = { typed ->
+              val newKhz = Formatters.parseMhzToKhz(typed)
+                ?: return@QuickValueEditDialog "Enter a valid frequency in MHz."
+              when {
+                newKhz < minFreqKhz -> "Below lower limit: minimum is ${Formatters.formatKhzToMhz(minFreqKhz)}."
+                newKhz > maxFreqKhz -> "Exceeds upper limit: maximum is ${Formatters.formatKhzToMhz(maxFreqKhz)}."
+                !syncAll ->
+                  OppValidator.validateGpuEdit(
+                    entries = document.entries,
+                    index = target.index,
+                    freqKhz = newKhz,
+                    volt = entry.volt,
+                    vsram = entry.vsram,
+                    posdiv = entry.posdiv,
+                    vaging = entry.vaging,
+                    power = entry.origPower,
+                  ).errorMessage
+                else -> null
               }
-              quickEditTarget = null
+            },
+            onConfirm = { typed ->
+              val newKhz = Formatters.parseMhzToKhz(typed)
+                ?: return@QuickValueEditDialog "Enter a valid frequency in MHz."
+              onUpdateGpuEntry(
+                target.index,
+                newKhz,
+                entry.volt,
+                entry.vsram,
+                entry.posdiv,
+                entry.vaging,
+                syncAll,
+                autoVsram,
+              )
             },
             onDismiss = { quickEditTarget = null },
           )
         }
         GpuField.VOLT -> {
+          val voltChanged = entry.volt != entry.origVolt
+          val hasReset = voltChanged || entry.isModified
           QuickValueEditDialog(
             title = "Edit GPU Voltage",
-            subtitle = "GPU OPP #${target.index.toString().padStart(2, '0')}",
+            subtitle = "GPU OPP #${target.index.toString().padStart(2, '0')} · ${Formatters.formatMv(minVolt10uV)}–${Formatters.formatMv(maxVolt10uV)}",
             initialValue = target.initialValue,
             unit = "mV",
             isDecimal = true,
             stepNote = if (autoVsram) "Rounds to 6.25 mV. Auto VSRAM is active (VSRAM will follow)." else "Rounds to 6.25 mV steps.",
             quickDeltas = listOf(-12.5 to "-12.5", 12.5 to "+12.5", -25.0 to "-25", 25.0 to "+25"),
-            onConfirm = { typed ->
-              val parsedMv = typed.toDoubleOrNull()
-              if (parsedMv != null) {
-                val newVolt = (parsedMv * 100.0).roundToLong()
-                val voltDelta = newVolt - entry.volt
-                val newVsram =
-                  if (autoVsram) {
-                    maxOf(entry.vsram + voltDelta, maxOf(newVolt, 75_000L))
-                      .coerceIn(OppValidator.GPU_CUSTOM_MIN_VOLT_10UV, OppValidator.GPU_CUSTOM_MAX_VOLT_10UV)
+            originalValueLabel =
+              if (voltChanged) Formatters.formatMv(entry.origVolt)
+              else "${Formatters.formatKhzToMhz(entry.origFreqKhz)} · ${Formatters.formatMv(entry.origVolt)}",
+            resetLabel = if (voltChanged) "Reset" else "Reset OPP",
+            onReset =
+              if (hasReset) {
+                {
+                  if (voltChanged) {
+                    val resetVsram =
+                      if (autoVsram) {
+                        maxOf(entry.origVolt, 75_000L).coerceIn(minVolt10uV, maxVolt10uV)
+                      } else {
+                        entry.vsram
+                      }
+                    onUpdateGpuEntry(
+                      target.index,
+                      entry.freqKhz,
+                      entry.origVolt,
+                      resetVsram,
+                      entry.posdiv,
+                      entry.vaging,
+                      false,
+                      autoVsram,
+                    )
                   } else {
-                    entry.vsram
+                    onRevertGpuEntry(target.index)
                   }
-                onUpdateGpuEntry(
-                  target.index,
-                  entry.freqKhz,
-                  newVolt,
-                  newVsram,
-                  entry.posdiv,
-                  entry.vaging,
-                  syncAll,
-                  autoVsram,
-                )
+                }
+              } else {
+                null
+              },
+            validateInput = { typed ->
+              val rawVolt = Formatters.parseMvTo10uV(typed)
+                ?: return@QuickValueEditDialog "Enter a valid voltage in mV."
+              val rounded = OppValidator.roundVoltStep(rawVolt)
+              when {
+                rounded < minVolt10uV -> "Below lower limit: minimum voltage is ${Formatters.formatMv(minVolt10uV)}."
+                rounded > maxVolt10uV -> "Exceeds upper limit: maximum voltage is ${Formatters.formatMv(maxVolt10uV)}."
+                else -> null
               }
-              quickEditTarget = null
+            },
+            onConfirm = { typed ->
+              val newVolt = Formatters.parseMvTo10uV(typed)
+                ?: return@QuickValueEditDialog "Enter a valid voltage in mV."
+              val voltDelta = newVolt - entry.volt
+              val newVsram =
+                if (autoVsram) {
+                  maxOf(entry.vsram + voltDelta, maxOf(newVolt, 75_000L))
+                    .coerceIn(minVolt10uV, maxVolt10uV)
+                } else {
+                  entry.vsram
+                }
+              onUpdateGpuEntry(
+                target.index,
+                entry.freqKhz,
+                newVolt,
+                newVsram,
+                entry.posdiv,
+                entry.vaging,
+                syncAll,
+                autoVsram,
+              )
             },
             onDismiss = { quickEditTarget = null },
           )
         }
         GpuField.VSRAM -> {
+          val vsramChanged = entry.vsram != entry.origVsram
+          val hasReset = vsramChanged || entry.isModified
           QuickValueEditDialog(
             title = "Edit VSRAM",
-            subtitle = "GPU OPP #${target.index.toString().padStart(2, '0')}",
+            subtitle = "GPU OPP #${target.index.toString().padStart(2, '0')} · ${Formatters.formatMv(minVolt10uV)}–${Formatters.formatMv(maxVolt10uV)}",
             initialValue = target.initialValue,
             unit = "mV",
             isDecimal = true,
             stepNote = "Rounds to 6.25 mV. Driver rule requires VSRAM ≥ Volt (min 750 mV).",
             quickDeltas = listOf(-12.5 to "-12.5", 12.5 to "+12.5", -25.0 to "-25", 25.0 to "+25"),
-            onConfirm = { typed ->
-              val parsedMv = typed.toDoubleOrNull()
-              if (parsedMv != null) {
-                val newVsram = (parsedMv * 100.0).roundToLong()
-                onUpdateGpuEntry(
-                  target.index,
-                  entry.freqKhz,
-                  entry.volt,
-                  newVsram,
-                  entry.posdiv,
-                  entry.vaging,
-                  syncAll,
-                  false,
-                )
+            originalValueLabel =
+              if (vsramChanged) Formatters.formatMv(entry.origVsram)
+              else "VSRAM ${Formatters.formatMv(entry.origVsram)}",
+            resetLabel = if (vsramChanged) "Reset" else "Reset OPP",
+            onReset =
+              if (hasReset) {
+                {
+                  if (vsramChanged) {
+                    onUpdateGpuEntry(
+                      target.index,
+                      entry.freqKhz,
+                      entry.volt,
+                      entry.origVsram,
+                      entry.posdiv,
+                      entry.vaging,
+                      false,
+                      false,
+                    )
+                  } else {
+                    onRevertGpuEntry(target.index)
+                  }
+                }
+              } else {
+                null
+              },
+            validateInput = { typed ->
+              val rawVsram = Formatters.parseMvTo10uV(typed)
+                ?: return@QuickValueEditDialog "Enter a valid VSRAM voltage in mV."
+              val rounded = OppValidator.roundVoltStep(rawVsram)
+              when {
+                rounded < minVolt10uV -> "Below lower limit: minimum VSRAM is ${Formatters.formatMv(minVolt10uV)}."
+                rounded > maxVolt10uV -> "Exceeds upper limit: maximum VSRAM is ${Formatters.formatMv(maxVolt10uV)}."
+                else -> null
               }
-              quickEditTarget = null
+            },
+            onConfirm = { typed ->
+              val newVsram = Formatters.parseMvTo10uV(typed)
+                ?: return@QuickValueEditDialog "Enter a valid VSRAM voltage in mV."
+              onUpdateGpuEntry(
+                target.index,
+                entry.freqKhz,
+                entry.volt,
+                newVsram,
+                entry.posdiv,
+                entry.vaging,
+                syncAll,
+                false,
+              )
             },
             onDismiss = { quickEditTarget = null },
           )
@@ -539,6 +986,49 @@ fun GpuOppTabContent(
       }
     } else {
       quickEditTarget = null
+    }
+  }
+}
+
+@Composable
+private fun LimitWarningBanner(
+  message: String?,
+  modifier: Modifier = Modifier,
+) {
+  AnimatedVisibility(
+    visible = message != null,
+    enter = fadeIn() + slideInVertically { -it / 2 },
+    exit = fadeOut() + slideOutVertically { -it / 2 },
+    modifier = modifier,
+  ) {
+    if (message != null) {
+      Surface(
+        color = MaterialTheme.colorScheme.errorContainer,
+        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+        shape = CircleShape,
+        tonalElevation = 4.dp,
+        shadowElevation = 6.dp,
+        modifier = Modifier.testTag("opp_limit_warning_banner"),
+      ) {
+        Row(
+          modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.WarningAmber,
+            contentDescription = null,
+            modifier = Modifier.size(16.dp),
+          )
+          Text(
+            text = message,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Medium,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+      }
     }
   }
 }
@@ -594,6 +1084,8 @@ private fun SingleSyncModeCard(
         Text(
           text = subtitle,
           style = MaterialTheme.typography.bodySmall,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
           color =
             if (checked) {
               MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
@@ -771,7 +1263,7 @@ private fun CpuOppCard(
       }
 
       Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         TwoColumnMetricStepper(
@@ -784,7 +1276,7 @@ private fun CpuOppCard(
           onIncrease = { onFreqDelta(25) },
           decreaseDescription = "Decrease frequency by 25 MHz",
           increaseDescription = "Increase frequency by 25 MHz",
-          modifier = Modifier.weight(1f),
+          modifier = Modifier.weight(1f).fillMaxHeight(),
         )
 
         TwoColumnMetricStepper(
@@ -797,7 +1289,7 @@ private fun CpuOppCard(
           onIncrease = { onVoltDelta(625) },
           decreaseDescription = "Decrease voltage by 6.25 mV",
           increaseDescription = "Increase voltage by 6.25 mV",
-          modifier = Modifier.weight(1f),
+          modifier = Modifier.weight(1f).fillMaxHeight(),
         )
       }
     }
