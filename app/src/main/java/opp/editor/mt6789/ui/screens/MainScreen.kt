@@ -52,6 +52,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.outlined.DeveloperBoard
 import androidx.compose.material.icons.outlined.FlashOn
@@ -152,9 +153,11 @@ fun MainScreen(
   onRevertCpuEntry: (CpuCluster, Int) -> String?,
   onSetGpuSyncEnabled: (Boolean) -> Unit,
   onSetGpuAutoVsramEnabled: (Boolean) -> Unit,
+  onSetFreqStepMhz: (Int) -> Unit,
   onUpdateGpuEntry: (Int, Long, Long, Long, Long, Long, Boolean, Boolean) -> String?,
   onRevertGpuEntry: (Int) -> String?,
   onUndo: (MainTab) -> Unit,
+  onRedo: (MainTab) -> Unit,
   onReset: (MainTab) -> Unit,
   onExport: (MainTab) -> Unit,
   onProbeFlashDevice: () -> Unit,
@@ -420,6 +423,8 @@ fun MainScreen(
                           selectedCpuCluster = uiState.selectedCpuCluster,
                           syncMode = uiState.cpuSyncEnabled,
                           onSyncModeChange = onSetCpuSyncEnabled,
+                          freqStepMhz = uiState.freqStepMhz,
+                          onFreqStepChange = onSetFreqStepMhz,
                           onSelectCpuCluster = onSelectCpuCluster,
                           onUpdateCpuEntry = onUpdateCpuEntry,
                           onRevertCpuEntry = onRevertCpuEntry,
@@ -457,6 +462,8 @@ fun MainScreen(
                           onSyncAllChange = onSetGpuSyncEnabled,
                           autoVsram = uiState.gpuAutoVsramEnabled,
                           onAutoVsramChange = onSetGpuAutoVsramEnabled,
+                          freqStepMhz = uiState.freqStepMhz,
+                          onFreqStepChange = onSetFreqStepMhz,
                           onUpdateGpuEntry = onUpdateGpuEntry,
                           onRevertGpuEntry = onRevertGpuEntry,
                         )
@@ -551,6 +558,12 @@ fun MainScreen(
                 MainTab.GPU -> uiState.gpuUndoStackSize > 0
                 else -> false
               }
+            val canRedo =
+              when (activePageTab) {
+                MainTab.CPU -> uiState.cpuRedoStackSize > 0
+                MainTab.GPU -> uiState.gpuRedoStackSize > 0
+                else -> false
+              }
             val canReset =
               when (activePageTab) {
                 MainTab.CPU -> (uiState.cpuDocument?.modifiedCount ?: 0) > 0
@@ -559,11 +572,13 @@ fun MainScreen(
               }
             FloatingEditorActionPill(
               canUndo = canUndo,
+              canRedo = canRedo,
               canReset = canReset,
               onOpenFile = {
                 if (activePageTab == MainTab.CPU) onPickCpuFile() else onPickGpuFile()
               },
               onUndo = { onUndo(activePageTab) },
+              onRedo = { onRedo(activePageTab) },
               onReset = { onReset(activePageTab) },
               onExport = { onExport(activePageTab) },
             )
@@ -808,9 +823,11 @@ private fun tabIcon(tab: MainTab, selected: Boolean): ImageVector =
 @Composable
 private fun FloatingEditorActionPill(
   canUndo: Boolean,
+  canRedo: Boolean,
   canReset: Boolean,
   onOpenFile: () -> Unit,
   onUndo: () -> Unit,
+  onRedo: () -> Unit,
   onReset: () -> Unit,
   onExport: () -> Unit,
   modifier: Modifier = Modifier,
@@ -825,7 +842,7 @@ private fun FloatingEditorActionPill(
     Row(
       modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
       verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(2.dp),
+      horizontalArrangement = Arrangement.spacedBy(0.dp),
     ) {
       IconButton(
         onClick = onOpenFile,
@@ -846,6 +863,18 @@ private fun FloatingEditorActionPill(
         Icon(
           imageVector = Icons.AutoMirrored.Rounded.Undo,
           contentDescription = "Undo",
+          modifier = Modifier.size(20.dp),
+        )
+      }
+
+      IconButton(
+        onClick = onRedo,
+        enabled = canRedo,
+        modifier = Modifier.testTag("editor_redo_button"),
+      ) {
+        Icon(
+          imageVector = Icons.AutoMirrored.Rounded.Redo,
+          contentDescription = "Redo",
           modifier = Modifier.size(20.dp),
         )
       }

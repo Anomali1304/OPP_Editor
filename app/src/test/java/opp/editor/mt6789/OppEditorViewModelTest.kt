@@ -498,6 +498,87 @@ class OppEditorViewModelTest {
     assertEquals(0, vm.uiState.value.gpuDocument!!.modifiedCount)
   }
 
+  @Test
+  fun `redo restores undone cpu and gpu edits and clears on new edits`() {
+    val cpuDoc = (McupmParser.parse("mcupm.img", buildStockMcupm()) as ParseResult.Success).document
+      as OppDocument.CpuMcupmDocument
+    val gpuDoc = (Elf64GpuParser.parse("mtk_gpufreq_mt6789.ko", OppBinaryParserTest().buildSyntheticGpuKo()) as ParseResult.Success).document
+      as OppDocument.GpuFreqDocument
+
+    val vm = OppEditorViewModel()
+    vm.loadParsedDocument(cpuDoc)
+
+    val topCpuFreq = vm.uiState.value.cpuDocument!!.tables.first().entries[0].freqMhz
+    val topCpuVolt = vm.uiState.value.cpuDocument!!.tables.first().entries[0].volt
+    assertNull(vm.updateCpuEntry(CpuCluster.LITTLE_CPU, 0, topCpuFreq + 50, topCpuVolt, 0))
+    assertNull(vm.updateCpuEntry(CpuCluster.LITTLE_CPU, 0, topCpuFreq + 100, topCpuVolt, 0))
+    assertEquals(2, vm.uiState.value.cpuUndoStackSize)
+    assertEquals(0, vm.uiState.value.cpuRedoStackSize)
+
+    vm.undo(MainTab.CPU)
+    assertEquals(topCpuFreq + 50, vm.uiState.value.cpuDocument!!.tables.first().entries[0].freqMhz)
+    assertEquals(1, vm.uiState.value.cpuUndoStackSize)
+    assertEquals(1, vm.uiState.value.cpuRedoStackSize)
+
+    vm.redo(MainTab.CPU)
+    assertEquals(topCpuFreq + 100, vm.uiState.value.cpuDocument!!.tables.first().entries[0].freqMhz)
+    assertEquals(2, vm.uiState.value.cpuUndoStackSize)
+    assertEquals(0, vm.uiState.value.cpuRedoStackSize)
+
+    // Undo then apply a brand-new edit: redo stack must clear
+    vm.undo(MainTab.CPU)
+    assertEquals(1, vm.uiState.value.cpuRedoStackSize)
+    assertNull(vm.updateCpuEntry(CpuCluster.LITTLE_CPU, 0, topCpuFreq + 75, topCpuVolt, 0))
+    assertEquals(0, vm.uiState.value.cpuRedoStackSize)
+
+    // GPU undo + redo works independently
+    vm.loadParsedDocument(gpuDoc)
+    val topGpu = vm.uiState.value.gpuDocument!!.entries[0]
+    assertNull(vm.updateGpuEntry(0, topGpu.freqKhz + 75_000L, topGpu.volt, topGpu.vsram, topGpu.posdiv, topGpu.vaging))
+    assertEquals(1, vm.uiState.value.gpuUndoStackSize)
+    assertEquals(0, vm.uiState.value.gpuRedoStackSize)
+
+    vm.undo(MainTab.GPU)
+    assertEquals(topGpu.freqKhz, vm.uiState.value.gpuDocument!!.entries[0].freqKhz)
+    assertEquals(0, vm.uiState.value.gpuUndoStackSize)
+    assertEquals(1, vm.uiState.value.gpuRedoStackSize)
+
+    vm.redo(MainTab.GPU)
+    assertEquals(topGpu.freqKhz + 75_000L, vm.uiState.value.gpuDocument!!.entries[0].freqKhz)
+    assertEquals(1, vm.uiState.value.gpuUndoStackSize)
+    assertEquals(0, vm.uiState.value.gpuRedoStackSize)
+  }
+
+  @Test
+  fun `frequency step selection supports 25 50 75 100 and persists across clusters and tabs`() {
+    val vm = OppEditorViewModel()
+    assertEquals(25, vm.uiState.value.freqStepMhz)
+
+    for (step in listOf(50, 75, 100, 25)) {
+      vm.setFreqStepMhz(step)
+      assertEquals(step, vm.uiState.value.freqStepMhz)
+    }
+
+    // Unsupported step is ignored
+    vm.setFreqStepMhz(33)
+    assertEquals(25, vm.uiState.value.freqStepMhz)
+
+    vm.setFreqStepMhz(75)
+    val cpuDoc = (McupmParser.parse("mcupm.img", buildStockMcupm()) as ParseResult.Success).document
+      as OppDocument.CpuMcupmDocument
+    vm.loadParsedDocument(cpuDoc)
+    assertEquals(75, vm.uiState.value.freqStepMhz)
+
+    val topBefore = vm.uiState.value.cpuDocument!!.tables.first().entries[0].freqMhz
+    assertNull(vm.adjustCpuEntry(CpuCluster.LITTLE_CPU, index = 0, freqDeltaMhz = 75, voltDelta10uV = 0, sync = false))
+    assertEquals(topBefore + 75, vm.uiState.value.cpuDocument!!.tables.first().entries[0].freqMhz)
+
+    vm.selectCpuCluster(CpuCluster.BIG_CPU)
+    assertEquals(75, vm.uiState.value.freqStepMhz)
+    vm.selectTab(MainTab.GPU)
+    assertEquals(75, vm.uiState.value.freqStepMhz)
+  }
+
   private fun buildStockMcupm(): ByteArray {
     val bytes = ByteArray(McupmCodec.EXPECTED_FILE_SIZE)
     val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)

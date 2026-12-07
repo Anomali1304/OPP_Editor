@@ -103,11 +103,13 @@ fun OppEditorApp(
         onRevertCpuEntry = viewModel::revertCpuEntry,
         onSetGpuSyncEnabled = viewModel::setGpuSyncEnabled,
         onSetGpuAutoVsramEnabled = viewModel::setGpuAutoVsramEnabled,
+        onSetFreqStepMhz = viewModel::setFreqStepMhz,
         onUpdateGpuEntry = { index, freqKhz, volt, vsram, posdiv, vaging, syncFreq, syncVsram ->
           viewModel.updateGpuEntry(index, freqKhz, volt, vsram, posdiv, vaging, syncFreq, syncVsram)
         },
         onRevertGpuEntry = viewModel::revertGpuEntry,
         onUndo = viewModel::undo,
+        onRedo = viewModel::redo,
         onReset = viewModel::requestResetToOriginal,
         onExport = viewModel::requestExport,
         onProbeFlashDevice = viewModel::probeFlashDevice,

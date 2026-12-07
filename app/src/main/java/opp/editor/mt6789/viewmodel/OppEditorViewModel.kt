@@ -43,9 +43,12 @@ data class OppEditorUiState(
   val cpuSyncEnabled: Boolean = false,
   val gpuSyncEnabled: Boolean = false,
   val gpuAutoVsramEnabled: Boolean = true,
+  val freqStepMhz: Int = 25,
   val pendingActionTab: MainTab? = null,
   val cpuUndoStackSize: Int = 0,
   val gpuUndoStackSize: Int = 0,
+  val cpuRedoStackSize: Int = 0,
+  val gpuRedoStackSize: Int = 0,
   val isLoading: Boolean = false,
   val isDumpingMcupm: Boolean = false,
   val isExporting: Boolean = false,
@@ -98,6 +101,15 @@ data class OppEditorUiState(
         MainTab.FLASHER -> 0
       }
 
+  val redoStackSize: Int
+    get() =
+      when (selectedTab) {
+        MainTab.HOME -> 0
+        MainTab.CPU -> cpuRedoStackSize
+        MainTab.GPU -> gpuRedoStackSize
+        MainTab.FLASHER -> 0
+      }
+
   val activeFlashSourceName: String?
     get() =
       when {
@@ -116,6 +128,8 @@ class OppEditorViewModel : ViewModel() {
 
   private val cpuUndoStack = ArrayDeque<OppDocument.CpuMcupmDocument>()
   private val gpuUndoStack = ArrayDeque<OppDocument.GpuFreqDocument>()
+  private val cpuRedoStack = ArrayDeque<OppDocument.CpuMcupmDocument>()
+  private val gpuRedoStack = ArrayDeque<OppDocument.GpuFreqDocument>()
   private var pickedFlashUri: Uri? = null
 
   fun setCpuSyncEnabled(enabled: Boolean) {
@@ -128,6 +142,11 @@ class OppEditorViewModel : ViewModel() {
 
   fun setGpuAutoVsramEnabled(enabled: Boolean) {
     _uiState.update { it.copy(gpuAutoVsramEnabled = enabled) }
+  }
+
+  fun setFreqStepMhz(stepMhz: Int) {
+    if (stepMhz !in listOf(25, 50, 75, 100)) return
+    _uiState.update { it.copy(freqStepMhz = stepMhz) }
   }
 
   fun selectTab(tab: MainTab) {
@@ -231,6 +250,7 @@ class OppEditorViewModel : ViewModel() {
     when (document) {
       is OppDocument.CpuMcupmDocument -> {
         cpuUndoStack.clear()
+        cpuRedoStack.clear()
         _uiState.update {
           it.copy(
             isLoading = false,
@@ -238,6 +258,7 @@ class OppEditorViewModel : ViewModel() {
             cpuDocument = document,
             selectedCpuCluster = CpuCluster.LITTLE_CPU,
             cpuUndoStackSize = 0,
+            cpuRedoStackSize = 0,
             flashUseEditorCpuDoc =
               if (it.flashPartition == FlashPartition.MCUPM &&
                 pickedFlashUri == null &&
@@ -252,12 +273,14 @@ class OppEditorViewModel : ViewModel() {
       }
       is OppDocument.GpuFreqDocument -> {
         gpuUndoStack.clear()
+        gpuRedoStack.clear()
         _uiState.update {
           it.copy(
             isLoading = false,
             selectedTab = MainTab.GPU,
             gpuDocument = document,
             gpuUndoStackSize = 0,
+            gpuRedoStackSize = 0,
           )
         }
       }
@@ -360,11 +383,13 @@ class OppEditorViewModel : ViewModel() {
     }
 
     pushCpuUndo(doc)
+    cpuRedoStack.clear()
 
     _uiState.update {
       it.copy(
         cpuDocument = doc.copy(tables = updatedTables),
         cpuUndoStackSize = cpuUndoStack.size,
+        cpuRedoStackSize = 0,
       )
     }
     return null
@@ -546,11 +571,13 @@ class OppEditorViewModel : ViewModel() {
     }
 
     pushGpuUndo(doc)
+    gpuRedoStack.clear()
 
     _uiState.update {
       it.copy(
         gpuDocument = doc.copy(entries = mutableEntries),
         gpuUndoStackSize = gpuUndoStack.size,
+        gpuRedoStackSize = 0,
       )
     }
     return null
@@ -620,10 +647,14 @@ class OppEditorViewModel : ViewModel() {
           _uiState.update { it.copy(cpuUndoStackSize = cpuUndoStack.size) }
           return
         }
+        if (current != null) {
+          pushCpuRedo(current)
+        }
         _uiState.update {
           it.copy(
             cpuDocument = targetDoc,
             cpuUndoStackSize = cpuUndoStack.size,
+            cpuRedoStackSize = cpuRedoStack.size,
             statusMessage = "Undid last CPU edit",
           )
         }
@@ -638,11 +669,66 @@ class OppEditorViewModel : ViewModel() {
           _uiState.update { it.copy(gpuUndoStackSize = gpuUndoStack.size) }
           return
         }
+        if (current != null) {
+          pushGpuRedo(current)
+        }
         _uiState.update {
           it.copy(
             gpuDocument = targetDoc,
             gpuUndoStackSize = gpuUndoStack.size,
+            gpuRedoStackSize = gpuRedoStack.size,
             statusMessage = "Undid last GPU edit",
+          )
+        }
+      }
+      MainTab.FLASHER -> Unit
+    }
+  }
+
+  fun redo(tab: MainTab = _uiState.value.selectedTab) {
+    when (tab) {
+      MainTab.HOME -> Unit
+      MainTab.CPU -> {
+        val current = _uiState.value.cpuDocument
+        var next = cpuRedoStack.removeLastOrNull()
+        while (next != null && current != null && next.tables == current.tables) {
+          next = cpuRedoStack.removeLastOrNull()
+        }
+        val targetDoc = next ?: run {
+          _uiState.update { it.copy(cpuRedoStackSize = cpuRedoStack.size) }
+          return
+        }
+        if (current != null) {
+          pushCpuUndo(current)
+        }
+        _uiState.update {
+          it.copy(
+            cpuDocument = targetDoc,
+            cpuUndoStackSize = cpuUndoStack.size,
+            cpuRedoStackSize = cpuRedoStack.size,
+            statusMessage = "Redid CPU edit",
+          )
+        }
+      }
+      MainTab.GPU -> {
+        val current = _uiState.value.gpuDocument
+        var next = gpuRedoStack.removeLastOrNull()
+        while (next != null && current != null && next.entries == current.entries) {
+          next = gpuRedoStack.removeLastOrNull()
+        }
+        val targetDoc = next ?: run {
+          _uiState.update { it.copy(gpuRedoStackSize = gpuRedoStack.size) }
+          return
+        }
+        if (current != null) {
+          pushGpuUndo(current)
+        }
+        _uiState.update {
+          it.copy(
+            gpuDocument = targetDoc,
+            gpuUndoStackSize = gpuUndoStack.size,
+            gpuRedoStackSize = gpuRedoStack.size,
+            statusMessage = "Redid GPU edit",
           )
         }
       }
@@ -669,11 +755,13 @@ class OppEditorViewModel : ViewModel() {
         if (reparsed is ParseResult.Success && reparsed.document is OppDocument.CpuMcupmDocument) {
           if (reparsed.document.tables != current.tables) {
             pushCpuUndo(current)
+            cpuRedoStack.clear()
           }
           _uiState.update {
             it.copy(
               cpuDocument = reparsed.document,
               cpuUndoStackSize = cpuUndoStack.size,
+              cpuRedoStackSize = cpuRedoStack.size,
               showResetConfirmDialog = false,
               pendingActionTab = null,
               statusMessage = "Reset all CPU rows to original",
@@ -688,11 +776,13 @@ class OppEditorViewModel : ViewModel() {
         if (reparsed is ParseResult.Success && reparsed.document is OppDocument.GpuFreqDocument) {
           if (reparsed.document.entries != current.entries) {
             pushGpuUndo(current)
+            gpuRedoStack.clear()
           }
           _uiState.update {
             it.copy(
               gpuDocument = reparsed.document,
               gpuUndoStackSize = gpuUndoStack.size,
+              gpuRedoStackSize = gpuRedoStack.size,
               showResetConfirmDialog = false,
               pendingActionTab = null,
               statusMessage = "Reset all GPU rows to original",
@@ -1218,12 +1308,26 @@ class OppEditorViewModel : ViewModel() {
   }
 
   private fun pushCpuUndo(doc: OppDocument.CpuMcupmDocument) {
+    if (cpuUndoStack.lastOrNull()?.tables == doc.tables) return
     if (cpuUndoStack.size >= 50) cpuUndoStack.removeFirst()
     cpuUndoStack.addLast(doc)
   }
 
   private fun pushGpuUndo(doc: OppDocument.GpuFreqDocument) {
+    if (gpuUndoStack.lastOrNull()?.entries == doc.entries) return
     if (gpuUndoStack.size >= 50) gpuUndoStack.removeFirst()
     gpuUndoStack.addLast(doc)
+  }
+
+  private fun pushCpuRedo(doc: OppDocument.CpuMcupmDocument) {
+    if (cpuRedoStack.lastOrNull()?.tables == doc.tables) return
+    if (cpuRedoStack.size >= 50) cpuRedoStack.removeFirst()
+    cpuRedoStack.addLast(doc)
+  }
+
+  private fun pushGpuRedo(doc: OppDocument.GpuFreqDocument) {
+    if (gpuRedoStack.lastOrNull()?.entries == doc.entries) return
+    if (gpuRedoStack.size >= 50) gpuRedoStack.removeFirst()
+    gpuRedoStack.addLast(doc)
   }
 }

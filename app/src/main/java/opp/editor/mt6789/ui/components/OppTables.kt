@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.SettingsBackupRestore
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
@@ -89,6 +90,8 @@ private data class GpuQuickEditTarget(
   val initialValue: String,
 )
 
+private val FREQ_STEP_OPTIONS = listOf(25, 50, 75, 100)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CpuOppTabContent(
@@ -96,6 +99,8 @@ fun CpuOppTabContent(
   selectedCpuCluster: CpuCluster,
   syncMode: Boolean,
   onSyncModeChange: (Boolean) -> Unit,
+  freqStepMhz: Int,
+  onFreqStepChange: (Int) -> Unit,
   onSelectCpuCluster: (CpuCluster) -> Unit,
   onUpdateCpuEntry: (CpuCluster, Int, Int, Int, Int, Boolean) -> String?,
   onRevertCpuEntry: (CpuCluster, Int) -> String?,
@@ -163,6 +168,11 @@ fun CpuOppTabContent(
           testTag = "cpu_inline_sync_switch_${activeTable.cluster.name.lowercase()}",
         )
 
+        FreqStepSelectorBar(
+          selectedStepMhz = freqStepMhz,
+          onSelectStepMhz = onFreqStepChange,
+        )
+
         OppListSummaryBar(
           oppCount = visibleRows.size,
           modifiedCount = activeTable.visibleModifiedCount,
@@ -189,6 +199,7 @@ fun CpuOppTabContent(
               volt10uV = entry.volt,
               origFreqMhz = origDecoded.freqMhz,
               origVolt10uV = origDecoded.volt,
+              freqStepMhz = freqStepMhz,
               isModified = entry.isModified,
               testTag = "cpu_row_${entry.index}",
               onRevert = {
@@ -333,12 +344,18 @@ fun CpuOppTabContent(
         CpuField.FREQ -> {
           val freqChanged = entry.freqMhz != origDecoded.freqMhz
           val hasReset = freqChanged || entry.isModified
+          val doubleStep = freqStepMhz * 2
           QuickValueEditDialog(
             title = "Edit Frequency",
             subtitle = "${activeTable.cluster.shortTitle} OPP #${target.index.toString().padStart(2, '0')} · $minFreq–$maxFreq MHz",
             initialValue = target.initialValue,
             unit = "MHz",
-            quickDeltas = listOf(-50.0 to "-50", 50.0 to "+50", -100.0 to "-100", 100.0 to "+100"),
+            quickDeltas = listOf(
+              -freqStepMhz.toDouble() to "-$freqStepMhz",
+              freqStepMhz.toDouble() to "+$freqStepMhz",
+              -doubleStep.toDouble() to "-$doubleStep",
+              doubleStep.toDouble() to "+$doubleStep",
+            ),
             originalValueLabel =
               if (freqChanged) "${origDecoded.freqMhz} MHz"
               else "${origDecoded.freqMhz} MHz · ${Formatters.formatMv(origDecoded.volt)}",
@@ -465,6 +482,8 @@ fun GpuOppTabContent(
   onSyncAllChange: (Boolean) -> Unit,
   autoVsram: Boolean,
   onAutoVsramChange: (Boolean) -> Unit,
+  freqStepMhz: Int,
+  onFreqStepChange: (Int) -> Unit,
   onUpdateGpuEntry: (Int, Long, Long, Long, Long, Long, Boolean, Boolean) -> String?,
   onRevertGpuEntry: (Int) -> String?,
 ) {
@@ -517,6 +536,11 @@ fun GpuOppTabContent(
           )
         }
 
+        FreqStepSelectorBar(
+          selectedStepMhz = freqStepMhz,
+          onSelectStepMhz = onFreqStepChange,
+        )
+
         OppListSummaryBar(
           oppCount = document.entries.size,
           modifiedCount = document.modifiedCount,
@@ -551,6 +575,7 @@ fun GpuOppTabContent(
               origFreqKhz = entry.origFreqKhz,
               origVolt10uV = entry.origVolt,
               origVsram10uV = entry.origVsram,
+              freqStepMhz = freqStepMhz,
               isModified = entry.isModified,
               hasWarning = showWarning,
               testTag = "gpu_row_${entry.index}",
@@ -774,13 +799,19 @@ fun GpuOppTabContent(
         GpuField.FREQ -> {
           val freqChanged = entry.freqKhz != entry.origFreqKhz
           val hasReset = freqChanged || entry.isModified
+          val doubleStep = freqStepMhz * 2
           QuickValueEditDialog(
             title = "Edit GPU Frequency",
             subtitle = "GPU OPP #${target.index.toString().padStart(2, '0')} · ${Formatters.formatMhzValueFromKhz(minFreqKhz)}–${Formatters.formatMhzValueFromKhz(maxFreqKhz)} MHz",
             initialValue = target.initialValue,
             unit = "MHz",
             isDecimal = true,
-            quickDeltas = listOf(-50.0 to "-50", 50.0 to "+50", -100.0 to "-100", 100.0 to "+100"),
+            quickDeltas = listOf(
+              -freqStepMhz.toDouble() to "-$freqStepMhz",
+              freqStepMhz.toDouble() to "+$freqStepMhz",
+              -doubleStep.toDouble() to "-$doubleStep",
+              doubleStep.toDouble() to "+$doubleStep",
+            ),
             originalValueLabel =
               if (freqChanged) Formatters.formatKhzToMhz(entry.origFreqKhz)
               else "${Formatters.formatKhzToMhz(entry.origFreqKhz)} · ${Formatters.formatMv(entry.origVolt)}",
@@ -1034,6 +1065,93 @@ private fun LimitWarningBanner(
 }
 
 @Composable
+private fun FreqStepSelectorBar(
+  selectedStepMhz: Int,
+  onSelectStepMhz: (Int) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  Surface(
+    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    shape = MaterialTheme.shapes.medium,
+    modifier = modifier.fillMaxWidth(),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Icon(
+        imageVector = Icons.Rounded.Tune,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.size(18.dp),
+      )
+      Text(
+        text = "Step",
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+      )
+      Row(
+        modifier = Modifier.weight(1f),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        FREQ_STEP_OPTIONS.forEach { step ->
+          val selected = selectedStepMhz == step
+          Surface(
+            onClick = { onSelectStepMhz(step) },
+            shape = CircleShape,
+            color =
+              if (selected) {
+                MaterialTheme.colorScheme.secondaryContainer
+              } else {
+                MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.7f)
+              },
+            border =
+              if (selected) {
+                BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f))
+              } else {
+                null
+              },
+            modifier =
+              Modifier
+                .weight(1f)
+                .heightIn(min = 36.dp)
+                .testTag("freq_step_$step"),
+          ) {
+            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 6.dp)) {
+              Text(
+                text = "$step",
+                style = MaterialTheme.typography.labelMedium.copy(
+                  fontFamily = AppMonoFont,
+                  fontFeatureSettings = "tnum",
+                ),
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color =
+                  if (selected) {
+                    MaterialTheme.colorScheme.onSecondaryContainer
+                  } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                  },
+                maxLines = 1,
+                softWrap = false,
+              )
+            }
+          }
+        }
+      }
+      Text(
+        text = "MHz",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        fontWeight = FontWeight.Medium,
+      )
+    }
+  }
+}
+
+@Composable
 private fun SingleSyncModeCard(
   title: String,
   subtitle: String,
@@ -1169,6 +1287,7 @@ private fun CpuOppCard(
   volt10uV: Int,
   origFreqMhz: Int,
   origVolt10uV: Int,
+  freqStepMhz: Int,
   isModified: Boolean,
   testTag: String,
   onRevert: () -> Unit,
@@ -1268,14 +1387,15 @@ private fun CpuOppCard(
       ) {
         TwoColumnMetricStepper(
           title = "FREQUENCY",
+          badgeText = "±$freqStepMhz MHz",
           valueText = "$freqMhz",
           unitText = "MHz",
           origText = if (freqMhz != origFreqMhz) "$origFreqMhz MHz" else null,
           onTapValue = onFreqTap,
-          onDecrease = { onFreqDelta(-25) },
-          onIncrease = { onFreqDelta(25) },
-          decreaseDescription = "Decrease frequency by 25 MHz",
-          increaseDescription = "Increase frequency by 25 MHz",
+          onDecrease = { onFreqDelta(-freqStepMhz) },
+          onIncrease = { onFreqDelta(freqStepMhz) },
+          decreaseDescription = "Decrease frequency by $freqStepMhz MHz",
+          increaseDescription = "Increase frequency by $freqStepMhz MHz",
           modifier = Modifier.weight(1f).fillMaxHeight(),
         )
 
@@ -1305,6 +1425,7 @@ private fun GpuOppCard(
   origFreqKhz: Long,
   origVolt10uV: Long,
   origVsram10uV: Long,
+  freqStepMhz: Int,
   isModified: Boolean,
   hasWarning: Boolean,
   testTag: String,
@@ -1437,16 +1558,18 @@ private fun GpuOppCard(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
       ) {
+        val freqStepKhz = freqStepMhz * 1000L
         ThreeColumnMetricStepper(
           title = "FREQ",
+          badgeText = "±$freqStepMhz",
           valueText = Formatters.formatMhzValueFromKhz(freqKhz),
           unitText = "MHz",
           origText = if (freqKhz != origFreqKhz) Formatters.formatMhzValueFromKhz(origFreqKhz) else null,
           onTapValue = onFreqTap,
-          onDecrease = { onFreqDelta(-25000L) },
-          onIncrease = { onFreqDelta(25000L) },
-          decreaseDescription = "Decrease frequency by 25 MHz",
-          increaseDescription = "Increase frequency by 25 MHz",
+          onDecrease = { onFreqDelta(-freqStepKhz) },
+          onIncrease = { onFreqDelta(freqStepKhz) },
+          decreaseDescription = "Decrease frequency by $freqStepMhz MHz",
+          increaseDescription = "Increase frequency by $freqStepMhz MHz",
           modifier = Modifier.weight(1f),
         )
 
@@ -1495,6 +1618,7 @@ private fun TwoColumnMetricStepper(
   onIncrease: () -> Unit,
   decreaseDescription: String,
   increaseDescription: String,
+  badgeText: String? = null,
   origText: String? = null,
   modifier: Modifier = Modifier,
 ) {
@@ -1521,6 +1645,22 @@ private fun TwoColumnMetricStepper(
           letterSpacing = 0.6.sp,
           color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
         )
+        if (badgeText != null) {
+          Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+            shape = RoundedCornerShape(6.dp),
+          ) {
+            Text(
+              text = badgeText,
+              style = MaterialTheme.typography.labelSmall.copy(
+                fontFamily = AppMonoFont,
+                fontFeatureSettings = "tnum",
+              ),
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+            )
+          }
+        }
       }
 
       Surface(
