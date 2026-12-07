@@ -143,7 +143,6 @@ fun MainScreen(
   uiState: OppEditorUiState,
   splashIconMetrics: SplashIconMetrics = SplashIconMetrics(),
   splashExited: Boolean = true,
-  onSplashFrameReady: () -> Unit = {},
   snackbarHostState: SnackbarHostState,
   onSelectTab: (MainTab) -> Unit,
   onPickCpuFile: () -> Unit,
@@ -180,10 +179,10 @@ fun MainScreen(
   val bottomChromeProgress by
     animateFloatAsState(
       targetValue = if (splashExited) 1f else 0f,
-      animationSpec = tween(durationMillis = 360, delayMillis = 60, easing = FastOutSlowInEasing),
+      animationSpec = tween(durationMillis = 280, delayMillis = 0, easing = FastOutSlowInEasing),
       label = "bottom_chrome_entrance",
     )
-  val bottomChromeSlidePx = with(density) { 18.dp.toPx() }
+  val bottomChromeSlidePx = with(density) { 12.dp.toPx() }
 
   val mainPagerState = rememberPagerState(
     initialPage = uiState.selectedTab.ordinal,
@@ -390,7 +389,6 @@ fun MainScreen(
                     splashIconMetrics = splashIconMetrics,
                     pagerCenterInWindow = pagerCenterInWindow,
                     splashExited = splashExited,
-                    onSplashFrameReady = onSplashFrameReady,
                   )
                 }
 
@@ -566,7 +564,6 @@ fun MainScreen(
                 .navigationBarsPadding()
                 .padding(horizontal = 12.dp, vertical = 12.dp)
                 .graphicsLayer {
-                  alpha = bottomChromeProgress
                   translationY = (1f - bottomChromeProgress) * bottomChromeSlidePx
                 },
           ) {

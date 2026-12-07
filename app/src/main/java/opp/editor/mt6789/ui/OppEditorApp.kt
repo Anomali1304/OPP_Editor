@@ -38,7 +38,6 @@ import opp.editor.mt6789.viewmodel.OppEditorViewModel
 fun OppEditorApp(
   splashIconMetrics: SplashIconMetrics = SplashIconMetrics(),
   splashExited: Boolean = true,
-  onSplashFrameReady: () -> Unit = {},
   viewModel: OppEditorViewModel = viewModel(),
 ) {
   OppEditorTheme {
@@ -91,7 +90,6 @@ fun OppEditorApp(
         uiState = uiState,
         splashIconMetrics = splashIconMetrics,
         splashExited = splashExited,
-        onSplashFrameReady = onSplashFrameReady,
         snackbarHostState = snackbarHostState,
         onSelectTab = viewModel::selectTab,
         onPickCpuFile = { openCpuLauncher.launch(arrayOf("*/*")) },

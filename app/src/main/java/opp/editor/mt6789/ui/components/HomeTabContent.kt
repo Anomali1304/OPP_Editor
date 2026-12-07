@@ -14,12 +14,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -49,7 +47,6 @@ fun HomeTabContent(
   splashIconMetrics: SplashIconMetrics = SplashIconMetrics(),
   pagerCenterInWindow: Offset? = null,
   splashExited: Boolean = true,
-  onSplashFrameReady: () -> Unit = {},
 ) {
   val density = LocalDensity.current
   val defaultCirclePx = with(density) { 180.dp.roundToPx() }
@@ -74,21 +71,13 @@ fun HomeTabContent(
     centerOffsetY = 0
   }
 
-  LaunchedEffect(splashIconMetrics, pagerCenterInWindow) {
-    if (splashIconMetrics.hasMeasuredIcon && pagerCenterInWindow != null) {
-      withFrameNanos { }
-      withFrameNanos { }
-      onSplashFrameReady()
-    }
-  }
-
-  val titleProgress by
+  val homeRevealProgress by
     animateFloatAsState(
       targetValue = if (splashExited) 1f else 0f,
-      animationSpec = tween(durationMillis = 340, delayMillis = 40, easing = FastOutSlowInEasing),
-      label = "home_title_entrance",
+      animationSpec = tween(durationMillis = 300, delayMillis = 0, easing = FastOutSlowInEasing),
+      label = "home_reveal_entrance",
     )
-  val titleSlidePx = with(density) { 14.dp.toPx() }
+  val titleSlidePx = with(density) { 8.dp.toPx() }
 
   Box(
     modifier =
@@ -126,8 +115,7 @@ fun HomeTabContent(
           .offset { IntOffset(centerOffsetX, titleOffsetY) }
           .onSizeChanged { titleHeightPx = it.height }
           .graphicsLayer {
-            alpha = titleProgress
-            translationY = (1f - titleProgress) * titleSlidePx
+            translationY = (1f - homeRevealProgress) * titleSlidePx
           },
     ) {
       Text(

@@ -21,7 +21,6 @@ import opp.editor.mt6789.ui.components.SplashIconMetrics
 class MainActivity : ComponentActivity() {
   private var splashIconMetrics by mutableStateOf(SplashIconMetrics())
   private var splashExitStarted by mutableStateOf(false)
-  private var onSplashReadyAction: (() -> Unit)? = null
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -74,23 +73,13 @@ class MainActivity : ComponentActivity() {
             )
         }
 
-        var started = false
-        val startExitAnimation = {
-          if (!started) {
-            started = true
-            onSplashReadyAction = null
-            splashExitStarted = true
-            val interpolator = PathInterpolator(0.22f, 1f, 0.36f, 1f)
-            ObjectAnimator.ofFloat(splashScreenView, View.ALPHA, 1f, 0f).apply {
-              this.interpolator = interpolator
-              duration = 280L
-              doOnEnd { splashScreenView.remove() }
-              start()
-            }
-          }
+        splashExitStarted = true
+        ObjectAnimator.ofFloat(splashScreenView, View.ALPHA, 1f, 0f).apply {
+          interpolator = PathInterpolator(0.22f, 1f, 0.36f, 1f)
+          duration = 320L
+          doOnEnd { splashScreenView.remove() }
+          start()
         }
-        onSplashReadyAction = startExitAnimation
-        splashScreenView.postDelayed({ startExitAnimation() }, 180L)
       }
 
       window.decorView.postDelayed(
@@ -99,7 +88,7 @@ class MainActivity : ComponentActivity() {
             splashExitStarted = true
           }
         },
-        450L,
+        300L,
       )
     }
 
@@ -107,7 +96,6 @@ class MainActivity : ComponentActivity() {
       OppEditorApp(
         splashIconMetrics = splashIconMetrics,
         splashExited = splashExitStarted,
-        onSplashFrameReady = { onSplashReadyAction?.invoke() },
       )
     }
   }
